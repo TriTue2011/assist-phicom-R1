@@ -9,6 +9,8 @@ Kho này biến loa **Phicomm R1** thành một thiết bị đầy đủ của 
    cảm biến CPU/RAM/bộ nhớ/WiFi của loa; thẻ Lovelace `r1-card` (đàm thoại, EQ, chức năng, cài đặt); icon riêng (`brand/`; HA có hỗ trợ thư mục này tự nạp, đã thấy trong 2026.10.3, bản cũ hơn chưa kiểm).
 2. **APK `vn.r1.bodam`** (`apk/`): ứng dụng Android nhỏ trên loa, lấy tiếng mic gửi về HA **chỉ khi người dùng bật**; nút giữa bật/tắt mic.
 
+> **0.17.3 - sửa khử vọng FDAF âm ERLE và bổ sung công cụ đo offline**: thêm lớp bảo vệ chống phân kỳ (ERLE không còn âm) và bộ dò độ trễ lai liên tục bám trôi 450–750 ms kèm lọc hậu kỳ Wiener NLP và nhiễu nền êm (comfort noise); bổ sung chẩn đoán `ty_le_triet`, `vong_du_db`, `dat_lai` trong `sensor.r1_trang_thai_mic` (thuộc tính `khu_vong`) và trên thẻ đàm thoại; tuỳ chọn ghi mẫu WAV tối đa 60 giây `duplex_ghi_mau` (tắt mặc định) và công cụ đo offline `tools/do_khu_vong.py`; mặc định mới `duplex_vong_tre_ty_le = 1.0`. Không thêm thư viện phụ thuộc mới.
+>
 > **0.17.2 - luồng mic HTTP liên tục theo thời gian thực**: khi nguồn mic im lặng hoặc phiên song công bỏ nguyên khúc 64 ms, luồng `MicView` bù khoảng lặng (`TrucThoiGian`) để bên nhận (Zalo/Telegram) luôn thấy luồng đều, hết giật/đứt tiếng.
 >
 > **0.17.1 - APK 1.4: sửa nút giữa không báo gì về HA khi đóng ADB** (APK 1.3 thiếu cờ `FLAG_REQUEST_FILTER_KEY_EVENTS` của dịch vụ trợ năng nên chạy mà KHÔNG nhận phím nào). Cài lại APK 1.4 (`apk/vn-r1-bodam.apk`, SHA-256 trong `apk/vn-r1-bodam.apk.sha256`). Chẩn đoán đường phím: `sensor.r1_apk`, thuộc tính `phim` (dịch vụ nối / phím nhận / đã báo HA / mất); thực thể Cập nhật dùng phiên bản APK báo về khi ADB đóng. Việc làm gì khi bấm nút do automation quyết định: dùng blueprint **«Nút bấm mọi loại»** của kho [Blueprint](https://github.com/TriTue2011/Blueprint).
@@ -107,6 +109,7 @@ Loa gọi ngược về Home Assistant ở **cổng 18765** (mỗi loa thêm m�
 | Cần cài/cập nhật ứng dụng nhưng ADB đã đóng | **Rút điện loa rồi cắm lại** (ADB mở lại), làm xong thì đóng lại |
 | Nút giữa không chạy sau khi đóng ADB | Đổi **«Nguồn phím»** thành `apk` (cần APK 1.4), hoặc mở lại ADB |
 | Đèn không sáng | Xem `binary_sensor.r1_dich_vu_den` (thuộc tính `loi`); tự thử lại sau 15 giây. ADB đóng thì đèn chạy qua APK |
+| Cuộc gọi song công còn vọng | Kiểm tra động cơ `nang_cao` và công tắc khử vọng, đọc `khu_vong` và chỉnh `duplex_vong_tre_ty_le` (mặc định mới `1.0`) — xem [Khi cuộc gọi song công còn vọng — chỉnh gì](#khi-cuộc-gọi-song-công-còn-vọng--chỉnh-gì) |
 
 Chi tiết: [mục 11 (gỡ rối)](#11-gỡ-rối), [docs/CAI-UNG-DUNG.md](docs/CAI-UNG-DUNG.md), [docs/HUONG-DAN-CAI-DAT.md](docs/HUONG-DAN-CAI-DAT.md).
 
@@ -266,6 +269,25 @@ actions:
 * Mức tiếng mic thô của loa khá nhỏ (nền ≈ −56 dBFS, giọng nói ≈ −45…−30 dBFS). Nên đặt **«Tăng mic» khoảng 18 dB** và bật **hạn đỉnh**.
 * **Đừng bật AGC với mặc định hiện tại:** ngưỡng «im lặng» của AGC (−55 dBFS) so với mức tiếng SAU khi đã cộng «Tăng mic», nền ồn sau khuếch đại cao hơn ngưỡng nên AGC khuếch đại cả nền ồn (đo thật: nền từ −45 lên −31 dBFS) và từ đánh thức không nhận.
 * Đếm số lần từ đánh thức được nhận khi gọi 10 lần từ cùng chỗ là cách kiểm đơn giản nhất sau mỗi lần chỉnh. Từ đánh thức chạy trên loa **chưa có**.
+
+### Khi cuộc gọi song công còn vọng — chỉnh gì
+
+1. **Kiểm tra đã bật đúng động cơ:** `select.r1_dong_co_xu_ly_am_thanh` = `nang_cao` và `switch.r1_khu_vong_song_cong` = **BẬT**.
+2. **Đọc số đo chẩn đoán:** vào `sensor.r1_trang_thai_mic` → thuộc tính `khu_vong` (cũng hiển thị rút gọn ngay trên thẻ đàm thoại):
+   - `erle_db`: mức giảm vọng (mục tiêu ≥ 15–25 dB, không bao giờ âm).
+   - `tre_ms`: trễ loa→mic dò được (thường 450–750 ms).
+   - `ty_le_triet`: tỉ lệ khung bị triệt.
+   - `vong_du_db`: mức vọng dư (dBFS; càng âm càng sạch).
+   - `dat_lai`: số lần tự đặt lại bảo vệ khi bộ lọc có dấu hiệu phân kỳ.
+3. **Tinh chỉnh tham số chặn vọng trễ:** `duplex_vong_tre_ty_le` (mặc định mới `1.0`):
+   - Còn vọng khi đầu dây bên kia nói to → **tăng** lên `1.3–1.8`.
+   - Tiếng người nhà nói chen bị cắt → **giảm** xuống `0.5–0.8`.
+   - Nếu `tre_ms` nằm ngoài `[300, 750]` ms → nới `duplex_vong_tre_thap_ms` / `duplex_vong_tre_cao_ms`.
+4. **Đo lại offline khi cần:** bật tuỳ chọn `duplex_ghi_mau` (tắt mặc định, tự dừng ở 60 giây), gọi thử 15–30 giây rồi chạy:
+   ```bash
+   python tools/do_khu_vong.py ref.wav mic_tho.wav
+   ```
+   Công cụ sẽ báo ERLE, độ trễ và % năng lượng vọng còn lại (các tệp mẫu nằm trong `r1_speaker_samples/`).
 
 ## 11. Gỡ rối
 

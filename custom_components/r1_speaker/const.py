@@ -103,7 +103,12 @@ CONF_DUPLEX_VONG_TRE_TY_LE = "duplex_vong_tre_ty_le"
 DEFAULT_DUPLEX_VONG_TRE = True
 DEFAULT_DUPLEX_VONG_TRE_THAP_MS = 300
 DEFAULT_DUPLEX_VONG_TRE_CAO_MS = 750
-DEFAULT_DUPLEX_VONG_TRE_TY_LE = 2.0
+#: Hạ từ 2.0 → 1.0 (19/12/2026): sau khi tinh chỉnh bộ khử vọng FDAF + RES, tỉ lệ 2.0 dễ cắt tiếng nhà nói nhỏ.
+DEFAULT_DUPLEX_VONG_TRE_TY_LE = 1.0
+#: Ghi mẫu âm thanh phiên song công (ref / mic thô / mic sau khử vọng) ra WAV để đo và tinh chỉnh khử vọng; mặc định TẮT.
+CONF_DUPLEX_GHI_MAU = "duplex_ghi_mau"
+DEFAULT_DUPLEX_GHI_MAU = False
+GHI_MAU_TOI_DA_S = 60.0
 # Động cơ xử lý âm thanh mic: ``noi_bo`` = bộ có sẵn (khử tạp Wiener, khử vọng NLMS, thuần Python) hoặc ``nang_cao`` = khử tạp Speex (``pyspeex_noise``,
 # HA đã có) + khử vọng miền tần số có ước lượng độ trễ (``khu_vong_fdaf``, numpy). KHÔNG cần cài thêm gì; thiếu thư viện thì tự dùng bộ có sẵn.
 # Mặc định ``noi_bo`` = hành vi cũ.

@@ -38,7 +38,8 @@ _NANG_CAO_GOC = dict(
     duplex_vad_threshold=const.DEFAULT_DUPLEX_VAD_THRESHOLD,
     duplex_preroll_s=const.DEFAULT_DUPLEX_PREROLL, duplex_hangover_s=const.DEFAULT_DUPLEX_HANGOVER,
     duplex_max_s=const.DEFAULT_DUPLEX_MAX_S, duplex_duck=const.DEFAULT_DUPLEX_DUCK,
-    duplex_duck_db=const.DEFAULT_DUPLEX_DUCK_DB)
+    duplex_duck_db=const.DEFAULT_DUPLEX_DUCK_DB,
+    duplex_ghi_mau=const.DEFAULT_DUPLEX_GHI_MAU)
 
 
 def test_mac_dinh_cong_dieu_khien_la_8080_da_do():
@@ -72,7 +73,8 @@ async def test_form_co_du_truong(hass, r1):
         "agc_target_db", "agc_max_gain_db", "agc_silence_db", "limiter_enable", "limiter_ceiling",
         "duplex_vad_threshold", "duplex_preroll_s", "duplex_hangover_s",
         "duplex_max_s", "duplex_duck", "duplex_duck_db",
-        "duplex_vong_tre", "duplex_vong_tre_thap_ms", "duplex_vong_tre_cao_ms", "duplex_vong_tre_ty_le"}
+        "duplex_vong_tre", "duplex_vong_tre_thap_ms", "duplex_vong_tre_cao_ms", "duplex_vong_tre_ty_le",
+        "duplex_ghi_mau"}
 
 
 async def test_luu_chi_giu_gia_tri_khac_goc_va_ap_ngay(hass, r1):

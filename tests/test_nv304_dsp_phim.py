@@ -335,7 +335,11 @@ def test_chan_doan_khu_vong_noi_ro_bo_nao_dang_chay_va_so_do_fdaf():
     assert do(KhuVong(do_tre_mau=0)) == {"dong_co": "nlms"}
     f = KhuVongFdaf()
     f.erle_db, f.delay, f.tin_cay = 9.26, int(0.25 * RATE), 31.04
-    assert do(f) == {"dong_co": "fdaf", "erle_db": 9.3, "tre_ms": 250, "tin_cay": 31.0, "dinh_ms": 0, "lan_uoc": 0, "so_ref": 0, "ref_rms": 0, "mic_rms": 0}
+    assert do(f) == {
+        "dong_co": "fdaf", "erle_db": 9.3, "tre_ms": 250, "tin_cay": 31.0,
+        "dinh_ms": 0, "lan_uoc": 0, "so_ref": 0, "ref_rms": 0, "mic_rms": 0,
+        "ty_le_triet": 0.0, "vong_du_db": -96.0, "res_db": 0.0, "dat_lai": 0,
+    }
 
 
 @pytest.mark.parametrize("jitter_ms", [0, 30])

@@ -334,7 +334,8 @@
           "duplex_vong_tre": "Đàm thoại song công: chặn vọng TRỄ (mic nhỏ hơn mức vọng khi loa vừa phát trong cửa sổ trễ; mic to = người nhà nói chen thì cho qua)",
           "duplex_vong_tre_thap_ms": "Đàm thoại song công: vọng trễ — cận dưới cửa sổ trễ loa→mic (ms; đo thật ~470)",
           "duplex_vong_tre_cao_ms": "Đàm thoại song công: vọng trễ — cận trên cửa sổ trễ loa→mic (ms; đo thật tới ~745)",
-          "duplex_vong_tre_ty_le": "Đàm thoại song công: vọng trễ — tỉ lệ mic/đỉnh loa dưới mức này coi là vọng (lớn hơn = chặn nhiều hơn, dễ cắt tiếng nhà nói nhỏ)"
+          "duplex_vong_tre_ty_le": "Đàm thoại song công: vọng trễ — tỉ lệ mic/đỉnh loa dưới mức này coi là vọng (lớn hơn = chặn nhiều hơn, dễ cắt tiếng nhà nói nhỏ)",
+          "duplex_ghi_mau": "Đàm thoại song công: ghi mẫu WAV tối đa 60 giây (tiếng loa, mic thô, mic sau khử vọng) vào r1_speaker_samples/ để đo lại offline (tắt mặc định)"
         }
       }
     },

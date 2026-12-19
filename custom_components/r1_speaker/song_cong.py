@@ -50,6 +50,7 @@ from .intercom import level_db
 from .mic import R1Mic
 from .playback import R1PlayError, R1Playback
 from . import xu_ly_nang_cao
+from .ghi_mau import GhiMauVong
 from .khu_vong_fdaf import KhuVongFdaf
 from .vong_tre import ChanVongTre
 from .khu_vong import KhuVong
@@ -174,6 +175,8 @@ class R1Duplex:
         self._huong_da_bao = "loa"
         self._aec = None                     # khử vọng (tạo khi mở phiên)
         self._vt = None                      # chặn vọng trễ (tạo khi mở phiên, xem vong_tre.py)
+        self._gm: GhiMauVong | None = None   # ghi mẫu âm thanh chẩn đoán khử vọng (tuỳ chọn, mặc định tắt)
+        self._gm_cuoi: dict | None = None    # kết quả lần ghi mẫu gần nhất (giữ sau khi phiên đóng)
         self.half_duplex = False             # bật = luân phiên (bỏ mic khi loa phát); tắt = song công
         self.luon = False                    # «Bật mic luôn»: giữ phiên mở, không cần giữ nút
         self._last_forward = 0.0
@@ -269,6 +272,7 @@ class R1Duplex:
             "song_cong_ket_thuc_gan_nhat": self.last_end,
             "khu_vong": self._do_khu_vong(),
             "vong_tre": self._vt.mo_ta() if self._vt is not None else None,
+            "ghi_mau": self._gm.mo_ta() if self._gm is not None else self._gm_cuoi,
             "hoi_thoai": self.phong.mo_ta() if self.phong is not None else None,
         }
 
@@ -283,7 +287,11 @@ class R1Duplex:
         if isinstance(a, KhuVongFdaf):
             return {"dong_co": "fdaf", "erle_db": round(float(a.erle_db), 1), "tre_ms": round(a.delay * 1000 / 16000),
                     "tin_cay": round(float(a.tin_cay), 1), "dinh_ms": a.dinh_ms, "lan_uoc": a.lan_uoc, "so_ref": a.so_ref,
-                    "ref_rms": round(a.ref_rms), "mic_rms": round(a.mic_rms)}
+                    "ref_rms": round(a.ref_rms), "mic_rms": round(a.mic_rms),
+                    "ty_le_triet": round(float(a.ty_le_triet), 3),
+                    "vong_du_db": round(float(a.vong_du_db), 1),
+                    "res_db": round(float(a.res_db), 1),
+                    "dat_lai": int(a.dat_lai)}
         return {"dong_co": "nlms"}
 
     def chu_hien_tai(self) -> str:
@@ -317,6 +325,7 @@ class R1Duplex:
             self._gate = VadGate(self.settings, vad)
             self._aec = self._tao_khu_vong()
             self._vt = self._tao_vong_tre()
+            self._gm = self._tao_ghi_mau()
         except BaseException:
             self._release()
             self._release = None
@@ -359,6 +368,12 @@ class R1Duplex:
         self.ptt = False
         self._aec = None
         self._vt = None
+        if self._gm is not None:
+            gm = self._gm
+            self._gm = None
+            self._gm_cuoi = gm.mo_ta()
+            if not gm.da_luu:
+                self._luu_ghi_mau(gm)
         self.last_end = reason
         if self._watchdog is not None:
             self._watchdog.cancel()
@@ -421,6 +436,7 @@ class R1Duplex:
         if not self.active or self._gate is None:
             return
         self._cap_nhat_huong()
+        tho = chunk
         if self._aec is not None:
             # LUÔN cho bộ khử vọng thấy MỌI khúc mic, kể cả khúc sắp bị bỏ ở nửa công: nó đếm thời gian theo số mẫu mic nên bỏ khúc là lệch trục
             # thời gian với tiếng tham chiếu (đặt theo đồng hồ) và không dò được độ trễ vòng khi đang nửa công.
@@ -429,6 +445,8 @@ class R1Duplex:
             if bay_gio - self._diag_luc >= 1.0:   # số đo khử vọng đổi liên tục: không làm mới thì thẻ chỉ thấy số lúc mở phiên
                 self._diag_luc = bay_gio
                 self._notify()
+        if self._gm is not None and self._gm.dang_ghi and self._gm.ghi_mic(tho, chunk):
+            self._luu_ghi_mau(self._gm)
         if self.half_duplex and self.phone_floor:
             self.duck_dropped += len(chunk) // VAD_FRAME   # nửa công: điện thoại đang nói thì không gửi mic loa
             return
@@ -459,6 +477,35 @@ class R1Duplex:
             return None
         vt = ChanVongTre(st.vong_tre_thap_ms / 1000.0, st.vong_tre_cao_ms / 1000.0, st.vong_tre_ty_le)
         return vt if vt.bat else None
+
+    def _tao_ghi_mau(self) -> GhiMauVong | None:
+        if not getattr(self.settings, "ghi_mau", False):
+            return None
+        try:
+            thu_muc = self.hass.config.path("r1_speaker_samples", f"mau_{time.strftime('%Y%m%d_%H%M%S')}")
+        except Exception as err:  # noqa: BLE001 — không tạo được đường dẫn mẫu thì vẫn mở phiên đàm thoại
+            _LOGGER.warning("song công: không tạo được thư mục ghi mẫu (%s)", err)
+            return None
+        return GhiMauVong(thu_muc, toi_da_giay=const.GHI_MAU_TOI_DA_S)
+
+    def _luu_ghi_mau(self, gm: GhiMauVong) -> None:
+        gm.dang_ghi = False
+        if gm.da_luu or gm.dang_luu:
+            return
+        gm.dang_luu = True
+        self.hass.async_create_background_task(self._chay_luu_ghi_mau(gm), "r1_speaker luu mau vong")
+
+    async def _chay_luu_ghi_mau(self, gm: GhiMauVong) -> None:
+        try:
+            duong_dan = await self.hass.async_add_executor_job(gm.luu_dong_bo)
+            if duong_dan:
+                _LOGGER.info("song công: đã lưu mẫu khử vọng (%.1f s) tại %s", gm.giay, duong_dan)
+        except Exception as err:  # noqa: BLE001 — lỗi lưu mẫu không được phá phiên hay HA
+            _LOGGER.warning("song công: lỗi lưu mẫu khử vọng (%s)", err)
+        finally:
+            if self._gm is None or self._gm is gm:
+                self._gm_cuoi = gm.mo_ta()
+            self._notify()
 
     def _tao_khu_vong(self):
         """Bộ khử vọng của phiên: tắt (tuỳ chọn ``duplex_aec``), miền tần số FDAF (``nang_cao``, cần numpy) hoặc NLMS có sẵn."""
@@ -493,6 +540,8 @@ class R1Duplex:
         self._last_play = time.monotonic()
         if self._aec is not None:
             self._aec.day_ref(pcm)           # tham chiếu cho khử vọng
+        if self._gm is not None and self._gm.dang_ghi:
+            self._gm.ghi_ref(pcm)            # mẫu tham chiếu cho chẩn đoán khử vọng
         if self._vt is not None:
             self._vt.note_far(pcm)           # lịch sử mức loa cho bộ chặn vọng trễ
         day_bo_cu_nhat(self._hang, pcm)

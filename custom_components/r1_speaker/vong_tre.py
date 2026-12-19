@@ -32,8 +32,13 @@ def rms(pcm: bytes) -> float:
 class ChanVongTre:
     """``note_far`` cho MỌI khúc HA bơm xuống loa; ``chan(mic)`` hỏi khúc mic (đã qua bộ khử vọng) có phải vọng không."""
 
-    def __init__(self, thap_s: float = 0.3, cao_s: float = 0.75, ty_le: float = 2.0, nguong: float = 180.0,
+    def __init__(self, thap_s: float = 0.3, cao_s: float = 0.75, ty_le: float = 1.0, nguong: float = 180.0,
                  clock=time.monotonic) -> None:
+        """Khởi tạo bộ chặn vọng trễ.
+
+        Với FDAF+NLP chuẩn điện thoại, mặc định ``ty_le = 1.0`` để tránh cắt tiếng người nhà khi nói chen (double-talk),
+        trong khi vẫn làm lưới an toàn chặn vọng trễ còn sót sau bộ khử vọng.
+        """
         self.thap_s, self.cao_s, self.ty_le, self.nguong, self._clock = thap_s, cao_s, ty_le, nguong, clock
         self._lich_su: deque[tuple[float, float]] = deque()      # (giờ khung bắt đầu phát, RMS khung loa)
         self._het = 0.0                                          # giờ kết thúc khúc loa trước (khúc dồn cục nối tiếp, không đặt theo giờ tới)

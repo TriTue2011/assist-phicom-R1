@@ -43,7 +43,7 @@
       huong_song_song: "Song song — hai bên cùng nghe", dt_assist: "Assist tạm nghỉ chờ từ khoá trong lúc đàm thoại.",
       gain_nghe: "Âm lượng nghe trên điện thoại", dt_wait: "Đang nối…",
       kv: "Khử vọng", kv_tat: "tắt", kv_nlms: "bộ cũ (không có số đo; đổi «Động cơ xử lý âm thanh mic» sang nang_cao)", kv_cu: "chưa có số đo (cần tích hợp R1 0.15.0 trở lên)",
-      kv_db: "giảm", kv_tre: "trễ", kv_tin: "tin cậy",
+      kv_db: "giảm", kv_tre: "trễ", kv_tin: "tin cậy", kv_du: "vọng dư", kv_triet: "triệt",
       vol_loa: "Âm lượng loa", vol_off: "Chưa chỉnh được: loa chưa nối hoặc APK cũ chưa báo âm lượng.",
       dt_on: "Mic điện thoại sẵn sàng — giữ nút để nói", dt_on_luon: "Mic điện thoại mở liên tục",
       dt_https: "Trình duyệt chỉ cho dùng mic khi mở Home Assistant bằng https (địa chỉ ngoài hoặc https trong nhà).",
@@ -77,7 +77,7 @@
       huong_song_song: "Parallel — both sides hear each other", dt_assist: "Assist is paused (no wake word) during the intercom.",
       gain_nghe: "Listening volume on this phone", dt_wait: "Connecting…",
       kv: "Echo cancel", kv_tat: "off", kv_nlms: "legacy (no readout; set «Mic audio engine» to nang_cao)", kv_cu: "no readout (needs R1 integration 0.15.0+)",
-      kv_db: "reduction", kv_tre: "delay", kv_tin: "confidence",
+      kv_db: "reduction", kv_tre: "delay", kv_tin: "confidence", kv_du: "residual", kv_triet: "suppressed",
       vol_loa: "Speaker volume", vol_off: "Not adjustable: speaker offline or the old APK does not report volume.",
       dt_on: "Phone microphone ready — hold to talk", dt_on_luon: "Phone microphone open continuously",
       dt_https: "The browser only allows the microphone when Home Assistant is opened over https.",
@@ -587,7 +587,12 @@
       if (!kv) return "· " + t.kv + ": " + t.kv_cu;
       if (!kv.dong_co) return "· " + t.kv + ": " + t.kv_tat;
       if (kv.dong_co !== "fdaf") return "· " + t.kv + ": " + t.kv_nlms;
-      return "· " + t.kv + " FDAF: " + t.kv_db + " " + Number(kv.erle_db).toFixed(1) + " dB, " + t.kv_tre + " " + kv.tre_ms + " ms, " + t.kv_tin + " " + Number(kv.tin_cay).toFixed(0);
+      let s = "· " + t.kv + " FDAF: " + t.kv_db + " " + Number(kv.erle_db).toFixed(1) + " dB, " + t.kv_tre + " " + kv.tre_ms + " ms, " + t.kv_tin + " " + Number(kv.tin_cay).toFixed(0);
+      if (kv.vong_du_db !== null && kv.vong_du_db !== undefined) {
+        s += ", " + t.kv_du + " " + Number(kv.vong_du_db).toFixed(1) + " dBFS";
+        if (kv.ty_le_triet !== null && kv.ty_le_triet !== undefined) s += ", " + t.kv_triet + " " + Math.round(Number(kv.ty_le_triet) * 100) + "%";
+      }
+      return s;
     }
 
     /* Gọi TRONG cử chỉ bấm: AudioContext tạo và resume ngay đây (iOS/Android chỉ cho phát khi bắt đầu từ cử chỉ). */
