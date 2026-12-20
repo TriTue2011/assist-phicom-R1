@@ -335,7 +335,12 @@
           "duplex_vong_tre_thap_ms": "Đàm thoại song công: vọng trễ — cận dưới cửa sổ trễ loa→mic (ms; đo thật ~470)",
           "duplex_vong_tre_cao_ms": "Đàm thoại song công: vọng trễ — cận trên cửa sổ trễ loa→mic (ms; đo thật tới ~745)",
           "duplex_vong_tre_ty_le": "Đàm thoại song công: vọng trễ — tỉ lệ mic/đỉnh loa dưới mức này coi là vọng (lớn hơn = chặn nhiều hơn, dễ cắt tiếng nhà nói nhỏ)",
-          "duplex_ghi_mau": "Đàm thoại song công: ghi mẫu WAV tối đa 60 giây (tiếng loa, mic thô, mic sau khử vọng) vào r1_speaker_samples/ để đo lại offline (tắt mặc định)"
+          "duplex_ghi_mau": "Đàm thoại song công: ghi mẫu WAV tối đa 60 giây (tiếng loa, mic thô, mic sau khử vọng) vào r1_speaker_samples/ để đo lại offline (tắt mặc định)",
+          "duplex_mic_gain_db": "Đàm thoại song công: mức tăng mic riêng (dB, tách khỏi Assist)",
+          "duplex_cong_on": "Đàm thoại song công: cổng ồn thích nghi (giảm ồn xa và tiếng ù thấp)",
+          "duplex_cong_on_nguong_db": "Đàm thoại song công: cổng ồn — ngưỡng vượt nền để mở (dB)",
+          "duplex_cong_on_giam_db": "Đàm thoại song công: cổng ồn — mức giảm khi đóng (dB)",
+          "duplex_cong_on_duoi_ms": "Đàm thoại song công: cổng ồn — giữ mở sau câu nói (ms)"
         }
       }
     },

@@ -43,6 +43,11 @@ BANG: tuple[tuple[str, str, str, float, float, float, Any], ...] = (
     ("song_cong", c.CONF_DUPLEX_VONG_TRE_CAO_MS, "so", 100, 3000, 50, c.DEFAULT_DUPLEX_VONG_TRE_CAO_MS),
     ("song_cong", c.CONF_DUPLEX_VONG_TRE_TY_LE, "so", 0.5, 8, 0.1, c.DEFAULT_DUPLEX_VONG_TRE_TY_LE),
     ("song_cong", c.CONF_DUPLEX_GHI_MAU, "bat", 0, 1, 1, c.DEFAULT_DUPLEX_GHI_MAU),
+    ("song_cong", c.CONF_DUPLEX_MIC_GAIN_DB, "so", 0, 30, 1, c.DEFAULT_DUPLEX_MIC_GAIN_DB),
+    ("song_cong", c.CONF_DUPLEX_CONG_ON, "bat", 0, 1, 1, c.DEFAULT_DUPLEX_CONG_ON),
+    ("song_cong", c.CONF_DUPLEX_CONG_ON_NGUONG_DB, "so", 3, 25, 1, c.DEFAULT_DUPLEX_CONG_ON_NGUONG_DB),
+    ("song_cong", c.CONF_DUPLEX_CONG_ON_GIAM_DB, "so", 6, 40, 2, c.DEFAULT_DUPLEX_CONG_ON_GIAM_DB),
+    ("song_cong", c.CONF_DUPLEX_CONG_ON_DUOI_MS, "so", 50, 1000, 50, c.DEFAULT_DUPLEX_CONG_ON_DUOI_MS),
 )
 _THEO_KHOA = {b[1]: b for b in BANG}
 

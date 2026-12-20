@@ -4,6 +4,7 @@ APK loa giả nối thật vào đầu nhận mic; điện thoại giả là ứ
 
 import asyncio
 import json
+import math
 import struct
 
 from aiohttp import WSMsgType
@@ -18,6 +19,15 @@ URL = f"/api/r1_speaker/dam_thoai/{THUC_THE}/ws"
 
 def _pcm(gia_tri: int, so_mau: int) -> bytes:
     return struct.pack("<h", gia_tri) * so_mau
+
+
+def _sin_pcm(bien_do: int, so_mau: int, tan_so_hz: float = 1000.0, bat_dau_mau: int = 0) -> bytes:
+    """Tạo sóng sin dải thoại (mặc định 1 kHz, giữ pha liên tục theo ``bat_dau_mau``) ở 16 kHz PCM16."""
+    buoc = 2.0 * math.pi * tan_so_hz / 16000.0
+    return struct.pack(
+        f"<{so_mau}h",
+        *(int(round(bien_do * math.sin(buoc * (bat_dau_mau + i)))) for i in range(so_mau)),
+    )
 
 
 async def _doc_tieng_den(reader, so_byte: int) -> bytes:
@@ -67,8 +77,9 @@ async def test_tieng_loa_ve_dien_thoai(hass, r1, hass_client):
     reader, writer = await _noi_apk(e, port)
     ws = await (await hass_client()).ws_connect(URL)
     await cho(lambda: d.active)
-    for _ in range(60):                                     # 0,6 giây tiếng loa to
-        writer.write(khung(_pcm(6000, 160)))
+    # Hợp đồng từ 0.17.5 bật mặc định CongOnThichNghi (lọc thông cao 120 Hz + dải thoại 300–3400 Hz) nên DC 0 Hz bị loại; phát sin 1 kHz.
+    for i in range(60):                                     # 0,6 giây tiếng loa to
+        writer.write(khung(_sin_pcm(6000, 160, bat_dau_mau=i * 160)))
     await writer.drain()
     nhan = b""
     han = asyncio.get_running_loop().time() + 3

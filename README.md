@@ -9,6 +9,10 @@ Kho này biến loa **Phicomm R1** thành một thiết bị đầy đủ của 
    cảm biến CPU/RAM/bộ nhớ/WiFi của loa; thẻ Lovelace `r1-card` (đàm thoại, EQ, chức năng, cài đặt); icon riêng (`brand/`; HA có hỗ trợ thư mục này tự nạp, đã thấy trong 2026.10.3, bản cũ hơn chưa kiểm).
 2. **APK `vn.r1.bodam`** (`apk/`): ứng dụng Android nhỏ trên loa, lấy tiếng mic gửi về HA **chỉ khi người dùng bật**; nút giữa bật/tắt mic.
 
+> **0.17.5 - khử ồn xa trên đường cuộc gọi song công**: sửa `R1Mic.set_dsp()` và đưa `noise_suppress` vào sau AEC trên đường song công; thêm cổng ồn thích nghi `cong_on.py` (lọc thông cao 120 Hz, phân vị thấp, dạng tiếng nói 300–3400 Hz, nhìn trước 10 ms, hangover); tách riêng `duplex_mic_gain_db` (mặc định `6` dB) khỏi Assist (`+12` dB) để tránh đẩy ồn nền và hạn chế chạm trần limiter trước AEC; bổ sung 5 tuỳ chọn `duplex_mic_gain_db`, `duplex_cong_on*` và cờ `tools/do_khu_vong_mau.py --khu-on`. Không thêm thư viện phụ thuộc mới.
+>
+> **0.17.4 - sửa khử vọng và tham chiếu `ref` theo số đo mẫu thật cuộc gọi Zalo**: nâng cấp bộ dò trễ GCC-PHAT băng giọng nói 300–3400 Hz ở 8 kHz (regularization + PSR + xác thực ứng viên) hết nhảy `2966 ms`, ổn định ERL và cộng hưởng thùng loa R1; chuyển điểm lấy `ref` sang ngay lúc ghi xuống loa (`playback.add_pcm_listener`), tắt cắt `PHONE_VOX_DB` trên `DuplexView.post`, tự dựng lại hàng đợi phát khi đứt luồng và giới hạn `DUPLEX_PLAY_QUEUE_CHUNKS = 16` (~320 ms) để giảm trễ phát loa; thêm `tools/do_khu_vong_mau.py`, `tests/test_ref_lien_tuc.py` và `CHANGELOG.md`. Không thêm thư viện phụ thuộc mới.
+>
 > **0.17.3 - sửa khử vọng FDAF âm ERLE và bổ sung công cụ đo offline**: thêm lớp bảo vệ chống phân kỳ (ERLE không còn âm) và bộ dò độ trễ lai liên tục bám trôi 450–750 ms kèm lọc hậu kỳ Wiener NLP và nhiễu nền êm (comfort noise); bổ sung chẩn đoán `ty_le_triet`, `vong_du_db`, `dat_lai` trong `sensor.r1_trang_thai_mic` (thuộc tính `khu_vong`) và trên thẻ đàm thoại; tuỳ chọn ghi mẫu WAV tối đa 60 giây `duplex_ghi_mau` (tắt mặc định) và công cụ đo offline `tools/do_khu_vong.py`; mặc định mới `duplex_vong_tre_ty_le = 1.0`. Không thêm thư viện phụ thuộc mới.
 >
 > **0.17.2 - luồng mic HTTP liên tục theo thời gian thực**: khi nguồn mic im lặng hoặc phiên song công bỏ nguyên khúc 64 ms, luồng `MicView` bù khoảng lặng (`TrucThoiGian`) để bên nhận (Zalo/Telegram) luôn thấy luồng đều, hết giật/đứt tiếng.
@@ -109,7 +113,7 @@ Loa gọi ngược về Home Assistant ở **cổng 18765** (mỗi loa thêm m�
 | Cần cài/cập nhật ứng dụng nhưng ADB đã đóng | **Rút điện loa rồi cắm lại** (ADB mở lại), làm xong thì đóng lại |
 | Nút giữa không chạy sau khi đóng ADB | Đổi **«Nguồn phím»** thành `apk` (cần APK 1.4), hoặc mở lại ADB |
 | Đèn không sáng | Xem `binary_sensor.r1_dich_vu_den` (thuộc tính `loi`); tự thử lại sau 15 giây. ADB đóng thì đèn chạy qua APK |
-| Cuộc gọi song công còn vọng | Kiểm tra động cơ `nang_cao` và công tắc khử vọng, đọc `khu_vong` và chỉnh `duplex_vong_tre_ty_le` (mặc định mới `1.0`) — xem [Khi cuộc gọi song công còn vọng — chỉnh gì](#khi-cuộc-gọi-song-công-còn-vọng--chỉnh-gì) |
+| Cuộc gọi song công còn vọng hoặc ồn xa | Kiểm tra động cơ `nang_cao`, công tắc khử vọng và cổng ồn `duplex_cong_on` (mặc định bật); đọc `khu_vong`, chỉnh `duplex_vong_tre_ty_le` (mặc định `1.0`) hoặc `duplex_mic_gain_db` (mặc định `6` dB) — xem [Khi cuộc gọi song công còn vọng — chỉnh gì](#khi-cuộc-gọi-song-công-còn-vọng--chỉnh-gì) |
 
 Chi tiết: [mục 11 (gỡ rối)](#11-gỡ-rối), [docs/CAI-UNG-DUNG.md](docs/CAI-UNG-DUNG.md), [docs/HUONG-DAN-CAI-DAT.md](docs/HUONG-DAN-CAI-DAT.md).
 

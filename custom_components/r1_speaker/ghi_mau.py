@@ -14,8 +14,8 @@ from pathlib import Path
 RATE = 16000
 TOI_DA_GIAY = 60.0
 TOI_DA_BYTE = int(RATE * 2 * TOI_DA_GIAY)
-#: Tham chiếu tới trễ không quá 0,3 s so với vị trí đã ghi thì nối liền (khớp JITTER_NOI_LIEN ở khu_vong_fdaf.py).
-JITTER_NOI_LIEN_BYTE = int(0.3 * RATE) * 2
+#: Tham chiếu tới trễ không quá 0,08 s so với vị trí đã ghi thì nối liền (khớp JITTER_NOI_LIEN ở khu_vong_fdaf.py).
+JITTER_NOI_LIEN_BYTE = int(0.08 * RATE) * 2
 
 
 def _ghi_wav(duong_dan: Path, buf: bytearray, dai: int) -> None:
@@ -65,7 +65,10 @@ class GhiMauVong:
         now = self._clock()
         if self._t0 is None:
             self._t0 = now
-        gio_toi_byte = int(max(0.0, now - self._t0) * RATE) * 2
+        if self._mic_tho:
+            gio_toi_byte = len(self._mic_tho)
+        else:
+            gio_toi_byte = int(max(0.0, now - self._t0) * RATE) * 2
         if gio_toi_byte - len(self._ref) > JITTER_NOI_LIEN_BYTE:
             dich = min(gio_toi_byte, self._max_bytes)
             if dich > len(self._ref):

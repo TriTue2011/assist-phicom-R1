@@ -27,6 +27,11 @@ from .const import (CONF_AGC_ENABLE, CONF_AGC_MAX_GAIN_DB, CONF_AGC_SILENCE_DB, 
                     CONF_DUPLEX_DUCK, CONF_DUPLEX_DUCK_DB, CONF_DUPLEX_HANGOVER,
                     CONF_DUPLEX_VONG_TRE, CONF_DUPLEX_VONG_TRE_CAO_MS, CONF_DUPLEX_VONG_TRE_THAP_MS, CONF_DUPLEX_VONG_TRE_TY_LE,
                     CONF_DUPLEX_GHI_MAU, DEFAULT_DUPLEX_GHI_MAU,
+                    CONF_DUPLEX_MIC_GAIN_DB, DEFAULT_DUPLEX_MIC_GAIN_DB,
+                    CONF_DUPLEX_CONG_ON, DEFAULT_DUPLEX_CONG_ON,
+                    CONF_DUPLEX_CONG_ON_NGUONG_DB, DEFAULT_DUPLEX_CONG_ON_NGUONG_DB,
+                    CONF_DUPLEX_CONG_ON_GIAM_DB, DEFAULT_DUPLEX_CONG_ON_GIAM_DB,
+                    CONF_DUPLEX_CONG_ON_DUOI_MS, DEFAULT_DUPLEX_CONG_ON_DUOI_MS,
                     CONF_DUPLEX_MAX_S, CONF_DUPLEX_PREROLL, CONF_DUPLEX_VAD_THRESHOLD,
                     CONF_AM_LUONG_MEDIA, CONF_AM_LUONG_TIN, DEFAULT_AM_LUONG_MEDIA, DEFAULT_AM_LUONG_TIN, VOL_MAX,
                     CONF_DSP_DONG_CO, CONF_DUPLEX_AEC, DEFAULT_DSP_DONG_CO, DEFAULT_DUPLEX_AEC, DSP_DONG_CO_GIA_TRI,
@@ -197,6 +202,11 @@ class DuplexSettings:
     vong_tre_cao_ms: float = DEFAULT_DUPLEX_VONG_TRE_CAO_MS
     vong_tre_ty_le: float = DEFAULT_DUPLEX_VONG_TRE_TY_LE
     ghi_mau: bool = DEFAULT_DUPLEX_GHI_MAU
+    mic_gain_db: float = DEFAULT_DUPLEX_MIC_GAIN_DB
+    cong_on: bool = DEFAULT_DUPLEX_CONG_ON
+    cong_on_nguong_db: float = DEFAULT_DUPLEX_CONG_ON_NGUONG_DB
+    cong_on_giam_db: float = DEFAULT_DUPLEX_CONG_ON_GIAM_DB
+    cong_on_duoi_ms: float = DEFAULT_DUPLEX_CONG_ON_DUOI_MS
     aec: bool = DEFAULT_DUPLEX_AEC
     engine: str = DEFAULT_DSP_DONG_CO
 
@@ -215,6 +225,11 @@ class DuplexSettings:
             vong_tre_cao_ms=float(conf(entry, CONF_DUPLEX_VONG_TRE_CAO_MS, DEFAULT_DUPLEX_VONG_TRE_CAO_MS)),
             vong_tre_ty_le=float(conf(entry, CONF_DUPLEX_VONG_TRE_TY_LE, DEFAULT_DUPLEX_VONG_TRE_TY_LE)),
             ghi_mau=bool(conf(entry, CONF_DUPLEX_GHI_MAU, DEFAULT_DUPLEX_GHI_MAU)),
+            mic_gain_db=float(conf(entry, CONF_DUPLEX_MIC_GAIN_DB, DEFAULT_DUPLEX_MIC_GAIN_DB)),
+            cong_on=bool(conf(entry, CONF_DUPLEX_CONG_ON, DEFAULT_DUPLEX_CONG_ON)),
+            cong_on_nguong_db=float(conf(entry, CONF_DUPLEX_CONG_ON_NGUONG_DB, DEFAULT_DUPLEX_CONG_ON_NGUONG_DB)),
+            cong_on_giam_db=float(conf(entry, CONF_DUPLEX_CONG_ON_GIAM_DB, DEFAULT_DUPLEX_CONG_ON_GIAM_DB)),
+            cong_on_duoi_ms=float(conf(entry, CONF_DUPLEX_CONG_ON_DUOI_MS, DEFAULT_DUPLEX_CONG_ON_DUOI_MS)),
             aec=bool(conf(entry, CONF_DUPLEX_AEC, DEFAULT_DUPLEX_AEC)),
             engine=dsp_dong_co(entry))
 

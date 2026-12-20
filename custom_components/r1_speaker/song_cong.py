@@ -46,8 +46,10 @@ from . import const
 from .hang_doi import day_bo_cu_nhat
 from .cong_vao import tu_choi_401, xac_thuc
 from .dam_thoai import NHAN_KHONG_RO, R1SessionBusy, R1Talk, lam_sach_nhan
+from .cong_on import CongOnThichNghi
 from .intercom import level_db
-from .mic import R1Mic
+from .mic import R1Mic, amplify
+from .noise_suppress import build as build_noise
 from .playback import R1PlayError, R1Playback
 from . import xu_ly_nang_cao
 from .ghi_mau import GhiMauVong
@@ -58,6 +60,8 @@ from .khu_vong import KhuVong
 #: Khử vọng cho đàm thoại song công (mặc định BẬT). Trễ loa→mic CHƯA ĐO trên R1.
 AEC_BAT = True
 AEC_DO_TRE_MS = 300
+#: Gợi ý độ trễ ban đầu (ms) đo thật trên loa R1 (380–450 ms) cho KhuVongFdaf; bộ dò trễ vẫn tự do nhảy tới 0–3000 ms nếu khác thực tế.
+AEC_TRE_BAN_DAU_MS = 420
 from .settings import DuplexSettings
 
 _LOGGER = logging.getLogger(__name__)
@@ -166,6 +170,7 @@ class R1Duplex:
         self._release: Callable[[], None] | None = None
         self._unsub_mic: Callable[[], None] | None = None
         self._unsub_link: Callable[[], None] | None = None
+        self._unsub_play: Callable[[], None] | None = None
         self._watchdog: asyncio.Task | None = None
         self._hang: asyncio.Queue[bytes | None] | None = None
         self._play_task: asyncio.Task | None = None
@@ -174,6 +179,9 @@ class R1Duplex:
         self._phone_noi_den = 0.0            # điện thoại có tiếng (VOX) tới thời điểm này
         self._huong_da_bao = "loa"
         self._aec = None                     # khử vọng (tạo khi mở phiên)
+        self._ns = None                      # khử ồn sau AEC (tạo khi mở phiên)
+        self._cong_on: CongOnThichNghi | None = None
+        self._dung_raw: bool = False
         self._vt = None                      # chặn vọng trễ (tạo khi mở phiên, xem vong_tre.py)
         self._gm: GhiMauVong | None = None   # ghi mẫu âm thanh chẩn đoán khử vọng (tuỳ chọn, mặc định tắt)
         self._gm_cuoi: dict | None = None    # kết quả lần ghi mẫu gần nhất (giữ sau khi phiên đóng)
@@ -271,6 +279,8 @@ class R1Duplex:
             "song_cong_khung_bo": max(0, vao - chuyen) + self.duck_dropped,
             "song_cong_ket_thuc_gan_nhat": self.last_end,
             "khu_vong": self._do_khu_vong(),
+            "khu_on_song_cong": self._ns is not None,
+            "cong_on": self._cong_on.mo_ta() if self._cong_on is not None else None,
             "vong_tre": self._vt.mo_ta() if self._vt is not None else None,
             "ghi_mau": self._gm.mo_ta() if self._gm is not None else self._gm_cuoi,
             "hoi_thoai": self.phong.mo_ta() if self.phong is not None else None,
@@ -324,9 +334,14 @@ class R1Duplex:
             vad = self._vad_factory() if self._vad_factory is not None else None
             self._gate = VadGate(self.settings, vad)
             self._aec = self._tao_khu_vong()
+            self._ns = self._tao_khu_on()
+            self._cong_on = self._tao_cong_on()
             self._vt = self._tao_vong_tre()
             self._gm = self._tao_ghi_mau()
         except BaseException:
+            self._aec = None
+            self._ns = None
+            self._cong_on = None
             self._release()
             self._release = None
             raise
@@ -339,8 +354,15 @@ class R1Duplex:
         self._phone_noi_den = 0.0
         self._huong_da_bao = self.huong
         self._mic_seen = self.mic.connected
-        self._unsub_mic = self.mic.add_chunk_listener(self._on_mic_chunk)
+        if hasattr(self.mic, "add_raw_chunk_listener"):
+            self._dung_raw = True
+            self._unsub_mic = self.mic.add_raw_chunk_listener(self._on_mic_chunk)
+        else:
+            self._dung_raw = False
+            self._unsub_mic = self.mic.add_chunk_listener(self._on_mic_chunk)
         self._unsub_link = self.mic.add_link_listener(self._on_link)
+        if hasattr(self.playback, "add_pcm_listener"):
+            self._unsub_play = self.playback.add_pcm_listener(self._ghi_nhan_ref)
         self._watchdog = self.hass.async_create_background_task(
             self._canh_gio(), "r1_speaker duplex watchdog")
         self.hass.bus.async_fire(const.EVENT_DUPLEX, {"su_kien": "mo"})
@@ -367,6 +389,9 @@ class R1Duplex:
         self.luon = False                    # phiên đóng thì «giữ mở» cũng hết
         self.ptt = False
         self._aec = None
+        self._ns = None
+        self._cong_on = None
+        self._dung_raw = False
         self._vt = None
         if self._gm is not None:
             gm = self._gm
@@ -384,6 +409,9 @@ class R1Duplex:
         if self._unsub_link is not None:
             self._unsub_link()
             self._unsub_link = None
+        if self._unsub_play is not None:
+            self._unsub_play()
+            self._unsub_play = None
         if self._hang is not None:
             day_bo_cu_nhat(self._hang, None)      # bơm phát kết thúc → async_play đóng kênh
             self._hang = None
@@ -436,6 +464,8 @@ class R1Duplex:
         if not self.active or self._gate is None:
             return
         self._cap_nhat_huong()
+        if self._dung_raw and self.settings.mic_gain_db > 0:
+            chunk = amplify(chunk, self.settings.mic_gain_db)
         tho = chunk
         if self._aec is not None:
             # LUÔN cho bộ khử vọng thấy MỌI khúc mic, kể cả khúc sắp bị bỏ ở nửa công: nó đếm thời gian theo số mẫu mic nên bỏ khúc là lệch trục
@@ -445,6 +475,19 @@ class R1Duplex:
             if bay_gio - self._diag_luc >= 1.0:   # số đo khử vọng đổi liên tục: không làm mới thì thẻ chỉ thấy số lúc mở phiên
                 self._diag_luc = bay_gio
                 self._notify()
+        sau_aec = chunk
+        if self._ns is not None:
+            try:
+                chunk = self._ns.process(chunk)
+            except Exception:  # noqa: BLE001 — khử ồn hỏng thì tắt khử ồn, không đứt luồng
+                _LOGGER.exception("R1 duplex: noise suppression failed — disabling")
+                self._ns = None
+        if self._cong_on is not None:
+            try:
+                chunk = self._cong_on.xu_ly(chunk, nen_tham_chieu=sau_aec)
+            except Exception:  # noqa: BLE001 — cổng ồn hỏng thì tắt cổng ồn, không đứt luồng
+                _LOGGER.exception("R1 duplex: adaptive noise gate failed — disabling")
+                self._cong_on = None
         if self._gm is not None and self._gm.dang_ghi and self._gm.ghi_mic(tho, chunk):
             self._luu_ghi_mau(self._gm)
         if self.half_duplex and self.phone_floor:
@@ -507,13 +550,44 @@ class R1Duplex:
                 self._gm_cuoi = gm.mo_ta()
             self._notify()
 
+    def _tao_khu_on(self):
+        """Khử ồn sau AEC trên đường song công: theo công tắc ``noise_suppress`` của ``self.mic.noise``."""
+        noise = getattr(self.mic, "noise", None)
+        if not (noise and noise.enabled):
+            return None
+        if (self.settings.engine == "nang_cao" or noise.engine == "nang_cao") and xu_ly_nang_cao.co_san_khu_on():
+            return xu_ly_nang_cao.SpeexMic(noise.strength_db)
+        return build_noise(noise)
+
+    def _tao_cong_on(self) -> CongOnThichNghi | None:
+        st = self.settings
+        if not st.cong_on:
+            return None
+        return CongOnThichNghi(
+            nguong_db=st.cong_on_nguong_db,
+            giam_db=st.cong_on_giam_db,
+            duoi_ms=st.cong_on_duoi_ms,
+        )
+
     def _tao_khu_vong(self):
         """Bộ khử vọng của phiên: tắt (tuỳ chọn ``duplex_aec``), miền tần số FDAF (``nang_cao``, cần numpy) hoặc NLMS có sẵn."""
         if not (AEC_BAT and self.settings.aec):
             return None
         if self.settings.engine == "nang_cao" and xu_ly_nang_cao.co_san_khu_vong():
-            return KhuVongFdaf()
+            return KhuVongFdaf(tre_ban_dau_ms=AEC_TRE_BAN_DAU_MS)
         return KhuVong(do_tre_mau=int(AEC_DO_TRE_MS * 16))
+
+    def _ghi_nhan_ref(self, pcm: bytes) -> None:
+        """Cấp tham chiếu đúng thời điểm khúc PCM thực sự gửi xuống loa."""
+        if not self.active or not pcm:
+            return
+        self._last_play = time.monotonic()
+        if self._aec is not None:
+            self._aec.day_ref(pcm)           # tham chiếu cho khử vọng
+        if self._gm is not None and self._gm.dang_ghi:
+            self._gm.ghi_ref(pcm)            # mẫu tham chiếu cho chẩn đoán khử vọng
+        if self._vt is not None:
+            self._vt.note_far(pcm)           # lịch sử mức loa cho bộ chặn vọng trễ
 
     def feed_playback(self, pcm: bytes, *, vox: bool = True) -> None:
         """Bơm một khúc PCM16 16 kHz mono xuống loa. Phát LIÊN TỤC: khúc vào hàng là bơm
@@ -533,22 +607,18 @@ class R1Duplex:
             self._cap_nhat_huong()
         elif bay_gio >= self._phone_noi_den:
             return
-        if self._hang is None:
-            self._hang = asyncio.Queue(maxsize=const.PLAY_QUEUE_CHUNKS)
+        if self._hang is None or self._play_task is None or self._play_task.done():
+            self._hang = asyncio.Queue(maxsize=const.DUPLEX_PLAY_QUEUE_CHUNKS)
             self._play_task = self.hass.async_create_background_task(
                 self._phat(), "r1_speaker duplex play")
         self._last_play = time.monotonic()
-        if self._aec is not None:
-            self._aec.day_ref(pcm)           # tham chiếu cho khử vọng
-        if self._gm is not None and self._gm.dang_ghi:
-            self._gm.ghi_ref(pcm)            # mẫu tham chiếu cho chẩn đoán khử vọng
-        if self._vt is not None:
-            self._vt.note_far(pcm)           # lịch sử mức loa cho bộ chặn vọng trễ
         day_bo_cu_nhat(self._hang, pcm)
 
     async def _nguon(self, hang: asyncio.Queue) -> AsyncIterator[bytes]:
         while (khuc := await hang.get()) is not None:
             self._last_play = time.monotonic()
+            if self._unsub_play is None:
+                self._ghi_nhan_ref(khuc)
             yield khuc
 
     async def _phat(self) -> None:
@@ -564,6 +634,8 @@ class R1Duplex:
             _LOGGER.exception("song công: lỗi không ngờ ở kênh phát")
             self.end("loi_phat")
         finally:
+            if self._hang is hang:
+                self._hang = None
             if self._play_task is asyncio.current_task():
                 self._play_task = None
             self._notify()
@@ -597,8 +669,13 @@ class DuplexView(HomeAssistantView):
         ly_do = "nguoi_dung_ket_thuc"
         _LOGGER.debug("duplex %s: open", _entry.title)
         try:
+            du = b""
             while khuc := await request.content.readany():
-                duplex.feed_playback(khuc)
+                du += khuc
+                chan = len(du) // 2 * 2
+                if chan:
+                    duplex.feed_playback(du[:chan], vox=False)
+                    du = du[chan:]
         except ConnectionResetError:
             ly_do = "mat_ket_noi"
         finally:

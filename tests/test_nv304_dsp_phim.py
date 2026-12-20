@@ -86,10 +86,12 @@ def _tieng_gia(giay, seed):
 def _vang(x, tre_ms, he_so=0.55, seed=5):
     rng = np.random.default_rng(seed)
     d, L = int(tre_ms * RATE / 1000), int(0.15 * RATE)
-    h = np.zeros(L + d)
-    h[d] = 1.0
-    h[d:d + L] += rng.standard_normal(L) * np.exp(-6.9 * np.arange(L) / L) * 0.1
-    return np.convolve(x, h)[:len(x)] * he_so
+    h = rng.standard_normal(L) * np.exp(-6.9 * np.arange(L) / L) * 0.1
+    h[0] += 1.0
+    if d >= len(x):
+        return np.zeros(len(x))
+    e = np.convolve(x[:len(x) - d], h)[:len(x) - d] * he_so
+    return np.concatenate([np.zeros(d), e])
 
 
 def _chay(aec, mic, far, gio):

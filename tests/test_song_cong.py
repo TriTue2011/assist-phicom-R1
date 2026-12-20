@@ -4,6 +4,7 @@ trước/sau), HA phát xuống loa đồng thời mà mic không bị giữ, h�
 một ca dùng microVAD THẬT với tín hiệu im lặng. Loa/mic/phát đều giả ở 127.0.0.1."""
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -92,7 +93,8 @@ def tao_phien(hass, play_port, settings=None):
     mic = R1Mic("127.0.0.1", 8765)
     talk = R1Talk(hass, mic, None)
     playback = R1Playback("127.0.0.1", play_port)
-    d = R1Duplex(hass, talk, mic, playback, settings or DuplexSettings(vad_threshold=0.5),
+    d = R1Duplex(hass, talk, mic, playback,
+                 settings or DuplexSettings(vad_threshold=0.5, cong_on=False, mic_gain_db=0.0),
                  vad_factory=VadGia)
     return d, mic, talk
 
@@ -166,7 +168,8 @@ def test_duplex_settings_doc_tu_options_va_mac_dinh_chua_do():
 
 async def test_phien_song_cong_hai_chieu_chay_song_song(hass, play_server):
     d, mic, talk = tao_phien(hass, play_server.port,
-                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0))
+                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0,
+                                            cong_on=False, mic_gain_db=0.0))
     nhan: list[bytes] = []
     d.add_audio_listener(nhan.append)
     mic.note_inbound(True)                                # APK đã nối vào đầu nhận NV244
@@ -193,7 +196,8 @@ async def test_phien_song_cong_hai_chieu_chay_song_song(hass, play_server):
 async def test_phien_khong_dong_theo_im_lang(hass, play_server):
     """Khác cổng thoại nửa công: im lặng lâu KHÔNG đóng phiên (chỉ HA/hạn tối đa mới đóng)."""
     d, mic, talk = tao_phien(hass, play_server.port,
-                             DuplexSettings(vad_threshold=0.5, max_s=60.0, preroll_s=0.0, hangover_s=0.0))
+                             DuplexSettings(vad_threshold=0.5, max_s=60.0, preroll_s=0.0,
+                                            hangover_s=0.0, cong_on=False, mic_gain_db=0.0))
     mic.note_inbound(True)
     await d.async_start()
     mic.feed_inbound(khung10(100) * 50)                   # 0.5 giây toàn tiếng nền
@@ -204,7 +208,9 @@ async def test_phien_khong_dong_theo_im_lang(hass, play_server):
 
 
 async def test_het_gio_toi_da_dong_phien(hass, play_server):
-    d, mic, talk = tao_phien(hass, play_server.port, DuplexSettings(vad_threshold=0.5, max_s=0.2))
+    d, mic, talk = tao_phien(hass, play_server.port,
+                             DuplexSettings(vad_threshold=0.5, max_s=0.2,
+                                            cong_on=False, mic_gain_db=0.0))
     mic.note_inbound(True)
     await d.async_start()
     await cho(lambda: not d.active)
@@ -214,7 +220,8 @@ async def test_het_gio_toi_da_dong_phien(hass, play_server):
 
 async def test_mat_ket_noi_dong_sach_va_mo_lai_duoc(hass, play_server):
     d, mic, talk = tao_phien(hass, play_server.port,
-                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0))
+                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0,
+                                            cong_on=False, mic_gain_db=0.0))
     nhan: list[bytes] = []
     d.add_audio_listener(nhan.append)
     mic.note_inbound(True)
@@ -267,20 +274,23 @@ async def test_vong_khong_hu_vo_han(hass, play_server):
     (không còn dấu tiếng người) → VAD chặn, số khung chuyển KHÔNG tăng thêm, phiên không
     tự khuếch đại."""
     d, mic, talk = tao_phien(hass, play_server.port,
-                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0))
+                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0,
+                                            cong_on=False, mic_gain_db=0.0))
     nhan: list[bytes] = []
     d.add_audio_listener(nhan.append)
     mic.note_inbound(True)
     await d.async_start()
-    mic.feed_inbound(khung10(5000))
-    assert len(nhan) == 1
-    for _ in range(20):                                   # vọng quay lại 20 vòng
-        mic.feed_inbound(khung10(120))                    # vọng: mẫu nhỏ, VAD bảo không phải người
-        d.feed_playback(khung10(600))                     # tiếng điện thoại (≥ ngưỡng VOX) xuống loa
-    await cho(lambda: len(play_server.data) >= 20 * VAD_FRAME)
-    assert len(nhan) == 1 and d.active                    # không tăng, không hú, phiên còn mở
-    d.end("nguoi_dung_ket_thuc")
-    await d.async_settle()
+    try:
+        mic.feed_inbound(khung10(5000))
+        assert len(nhan) == 1
+        for i in range(20):                               # vọng quay lại 20 vòng
+            d.feed_playback(khung10(600))                 # tiếng điện thoại (≥ ngưỡng VOX) xuống loa
+            await cho(lambda n=(i + 1) * VAD_FRAME: len(play_server.data) >= n)
+            mic.feed_inbound(khung10(120))                # vọng: mẫu nhỏ, VAD bảo không phải người
+        assert len(nhan) == 1 and d.active                # không tăng, không hú, phiên còn mở
+    finally:
+        d.end("nguoi_dung_ket_thuc")
+        await d.async_settle()
 
 
 def _chunk_nho_co_dau_nguoi() -> bytes:
@@ -294,7 +304,8 @@ def _chunk_nho_co_dau_nguoi() -> bytes:
 async def test_cat_vong_tuy_chon_mac_dinh_tat(hass, play_server):
     # Mặc định TẮT: khung nhỏ có tiếng người vẫn qua khi HA đang phát (chấp nhận vọng).
     d, mic, talk = tao_phien(hass, play_server.port,
-                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0, duck=False))
+                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0,
+                                            duck=False, cong_on=False, mic_gain_db=0.0))
     nhan: list[bytes] = []
     d.add_audio_listener(nhan.append)
     mic.note_inbound(True)
@@ -309,7 +320,8 @@ async def test_cat_vong_tuy_chon_mac_dinh_tat(hass, play_server):
     # BẬT cắt vọng: cùng khung nhỏ bị bỏ cả; khung TO (tiếng người thật gần mic) vẫn qua.
     d2, mic2, _ = tao_phien(hass, play_server.port,
                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0,
-                                           duck=True, duck_db=-45.0))
+                                           duck=True, duck_db=-45.0,
+                                           cong_on=False, mic_gain_db=0.0))
     nhan2: list[bytes] = []
     d2.add_audio_listener(nhan2.append)
     mic2.note_inbound(True)
@@ -327,7 +339,8 @@ async def test_cat_vong_tuy_chon_mac_dinh_tat(hass, play_server):
 async def test_vong_tre_bo_vong_sau_do_tre_va_cho_tieng_nha_to_qua(hass, play_server):
     """Đo thật 14/11/2026: vọng về mic sau ~470 ms, không cố định. Loa phát to; mic nhỏ hơn 2× đỉnh loa SAU cửa sổ trễ bị bỏ; mic to hơn thì qua."""
     st = DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0, vong_tre=True,
-                        vong_tre_thap_ms=100, vong_tre_cao_ms=800, vong_tre_ty_le=2.0)
+                        vong_tre_thap_ms=100, vong_tre_cao_ms=800, vong_tre_ty_le=2.0,
+                        cong_on=False, mic_gain_db=0.0)
     d, mic, talk = tao_phien(hass, play_server.port, st)
     nhan: list[bytes] = []
     d.add_audio_listener(nhan.append)
@@ -349,7 +362,9 @@ async def test_vong_tre_bo_vong_sau_do_tre_va_cho_tieng_nha_to_qua(hass, play_se
     await d.async_settle()
     assert d._vt is None
 
-    d2, mic2, _ = tao_phien(hass, play_server.port, DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0, vong_tre=False))
+    d2, mic2, _ = tao_phien(hass, play_server.port,
+                            DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0,
+                                           vong_tre=False, cong_on=False, mic_gain_db=0.0))
     mic2.note_inbound(True)
     await d2.async_start()
     assert d2._vt is None and d2.as_attributes()["vong_tre"] is None, "tắt tuỳ chọn thì không có bộ chặn"
@@ -418,7 +433,8 @@ async def test_tat_mic_giua_phien_song_cong_dong_phien_va_ngat_loa(hass, play_se
     lượng/đèn nhạc — tắt mic không được làm mất chỉnh âm lượng). Ca biên thêm khi đóng gói R1."""
     from custom_components.r1_speaker.mic_server import R1MicServer
     d, mic, talk = tao_phien(hass, play_server.port,
-                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0))
+                             DuplexSettings(vad_threshold=0.5, preroll_s=0.0, hangover_s=0.0,
+                                            cong_on=False, mic_gain_db=0.0))
     server = R1MicServer(mic, 0, "khoa-gia", "127.0.0.1")
     await server.start()
     try:
@@ -453,6 +469,7 @@ async def _mo_phien(hass, r1, nua_cong: bool):
     d = e.runtime_data.duplex
     d._vad_factory = VadGia
     d.half_duplex = nua_cong
+    d.settings = replace(d.settings, cong_on=False, mic_gain_db=0.0)
     await d.async_start()
     return e, d, reader, writer
 

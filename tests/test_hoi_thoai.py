@@ -4,6 +4,7 @@ Phần logic dùng loa GIẢ có tính xác định (mỗi bên nói tín hiệu
 với máy chủ mic/phát giả ở 127.0.0.1 (tiếng đi từ mic loa A qua HA tới kênh phát loa B)."""
 
 import array
+import math
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError
@@ -306,10 +307,17 @@ async def hai_loa(hass, r1):
         await r2.stop()
 
 
+def _sin10(bien_do: int, so_khung: int, tan_so_hz: float = 1000.0) -> bytes:
+    """Tạo ``so_khung`` khung 10 ms sóng sin 1 kHz pha liên tục (16 kHz PCM16) trong dải thoại 300–3400 Hz."""
+    buoc = 2.0 * math.pi * tan_so_hz / 16000.0
+    return array.array("h", (int(round(bien_do * math.sin(buoc * i))) for i in range(160 * so_khung))).tobytes()
+
+
 def _tieng_loa(c, v, so_khung):
-    """Tiếng mic của một loa (như APK gửi về): đi qua đúng chuỗi listener của R1Mic → phiên song công → phòng."""
+    """Tiếng mic của một loa (như APK gửi về): đi qua đúng chuỗi listener của R1Mic → phiên song công → phòng.
+    Dùng sóng sin 1 kHz thay cho DC 0 Hz vì từ 0.17.5 CongOnThichNghi (lọc thông cao 120 Hz + dải 300–3400 Hz) loại tín hiệu DC."""
     c.mic.note_inbound(True)
-    c.mic.feed_inbound(khung10(v) * so_khung)
+    c.mic.feed_inbound(_sin10(v, so_khung))
 
 
 def _muc(b: bytes) -> float:

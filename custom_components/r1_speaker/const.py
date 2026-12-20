@@ -139,12 +139,26 @@ MIC_GAIN_MAX = 30
 #: Mặc định +12 dB. CHƯA ĐO trên mic của loa R1 (số mượn từ camera: mic nhỏ cần +12…+18 dB);
 #: đo xong thì đổi số này. Giá trị đã chỉnh tay được nhớ qua lần khởi động và thắng mặc định.
 DEFAULT_MIC_GAIN_DB = 12.0
+#: Mức tăng mic riêng cho đàm thoại song công (dB), tách khỏi Assist (``DEFAULT_MIC_GAIN_DB``) để giảm ồn nền và hạn chế méo tiếng khi khử vọng.
+CONF_DUPLEX_MIC_GAIN_DB = "duplex_mic_gain_db"
+DEFAULT_DUPLEX_MIC_GAIN_DB = 6.0
+#: Cổng ồn thích nghi sau khử vọng/khử ồn trong phiên song công (``cong_on.py``).
+CONF_DUPLEX_CONG_ON = "duplex_cong_on"
+DEFAULT_DUPLEX_CONG_ON = True
+CONF_DUPLEX_CONG_ON_NGUONG_DB = "duplex_cong_on_nguong_db"
+DEFAULT_DUPLEX_CONG_ON_NGUONG_DB = 12.0
+CONF_DUPLEX_CONG_ON_GIAM_DB = "duplex_cong_on_giam_db"
+DEFAULT_DUPLEX_CONG_ON_GIAM_DB = 24.0
+CONF_DUPLEX_CONG_ON_DUOI_MS = "duplex_cong_on_duoi_ms"
+DEFAULT_DUPLEX_CONG_ON_DUOI_MS = 350.0
 #: Hàng đợi mic về pipeline: ngần này khúc (MIC_CHUNK byte = 64 ms/khúc) → trễ tối đa ≈ 0,5 s.
 #: Đầy thì bỏ khúc CŨ NHẤT (luôn giữ tiếng mới nhất), không để đệm tích tụ thành trễ cả câu.
 MIC_QUEUE_CHUNKS = 8
 #: Hàng đợi tiếng đi VỀ loa (đàm thoại, song công): trần số khúc. Đầy thì bỏ khúc cũ nhất (hang_doi.day_bo_cu_nhat), không
 #: để kênh phát tắc làm RAM phình (PCM 16 kHz mono ≈ 32 KB/giây).
 PLAY_QUEUE_CHUNKS = 200
+#: Hàng đợi phát riêng cho phiên song công: tối đa ~16 khúc (≈ 320 ms với khung 20 ms) để tránh tích tụ trễ 1–4 s trước loa.
+DUPLEX_PLAY_QUEUE_CHUNKS = 16
 #: Một luồng ADB ghép kênh (adb_client) chứa tối đa ngần này khúc chưa ai đọc; vượt thì đóng luồng đó với cảnh báo thay vì
 #: để RAM tăng vô hạn.
 ADB_QUEUE_TOI_DA_KHUC = 4096

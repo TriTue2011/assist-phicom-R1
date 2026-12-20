@@ -39,7 +39,12 @@ _NANG_CAO_GOC = dict(
     duplex_preroll_s=const.DEFAULT_DUPLEX_PREROLL, duplex_hangover_s=const.DEFAULT_DUPLEX_HANGOVER,
     duplex_max_s=const.DEFAULT_DUPLEX_MAX_S, duplex_duck=const.DEFAULT_DUPLEX_DUCK,
     duplex_duck_db=const.DEFAULT_DUPLEX_DUCK_DB,
-    duplex_ghi_mau=const.DEFAULT_DUPLEX_GHI_MAU)
+    duplex_ghi_mau=const.DEFAULT_DUPLEX_GHI_MAU,
+    duplex_mic_gain_db=const.DEFAULT_DUPLEX_MIC_GAIN_DB,
+    duplex_cong_on=const.DEFAULT_DUPLEX_CONG_ON,
+    duplex_cong_on_nguong_db=const.DEFAULT_DUPLEX_CONG_ON_NGUONG_DB,
+    duplex_cong_on_giam_db=const.DEFAULT_DUPLEX_CONG_ON_GIAM_DB,
+    duplex_cong_on_duoi_ms=const.DEFAULT_DUPLEX_CONG_ON_DUOI_MS)
 
 
 def test_mac_dinh_cong_dieu_khien_la_8080_da_do():
@@ -74,7 +79,9 @@ async def test_form_co_du_truong(hass, r1):
         "duplex_vad_threshold", "duplex_preroll_s", "duplex_hangover_s",
         "duplex_max_s", "duplex_duck", "duplex_duck_db",
         "duplex_vong_tre", "duplex_vong_tre_thap_ms", "duplex_vong_tre_cao_ms", "duplex_vong_tre_ty_le",
-        "duplex_ghi_mau"}
+        "duplex_ghi_mau",
+        "duplex_mic_gain_db", "duplex_cong_on", "duplex_cong_on_nguong_db",
+        "duplex_cong_on_giam_db", "duplex_cong_on_duoi_ms"}
 
 
 async def test_luu_chi_giu_gia_tri_khac_goc_va_ap_ngay(hass, r1):

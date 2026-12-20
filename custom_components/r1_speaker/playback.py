@@ -45,6 +45,7 @@ class R1Playback:
         self.ok: bool | None = None
         self._warned = False
         self._on_state: list[Callable[[], None]] = []
+        self._on_pcm: list[Callable[[bytes], None]] = []
 
     @property
     def configured(self) -> bool:
@@ -55,6 +56,21 @@ class R1Playback:
     def add_state_listener(self, cb: Callable[[], None]) -> Callable[[], None]:
         self._on_state.append(cb)
         return lambda: self._on_state.remove(cb)
+
+    def add_pcm_listener(self, cb: Callable[[bytes], None]) -> Callable[[], None]:
+        """Đăng ký nhận đúng các khúc PCM thực sự gửi xuống loa (phục vụ ref khử vọng)."""
+        self._on_pcm.append(cb)
+        def _unsub() -> None:
+            if cb in self._on_pcm:
+                self._on_pcm.remove(cb)
+        return _unsub
+
+    def _notify_pcm(self, chunk: bytes) -> None:
+        for cb in list(self._on_pcm):
+            try:
+                cb(chunk)
+            except Exception:  # noqa: BLE001 — người nghe hỏng không được phá luồng phát
+                _LOGGER.exception("R1 playback: pcm listener failed")
 
     def _set_ok(self, ok: bool) -> None:
         if ok == self.ok:
@@ -86,6 +102,8 @@ class R1Playback:
             async for chunk in source:
                 if reader.at_eof():
                     raise ConnectionResetError("loa đóng kênh phát")
+                if chunk:
+                    self._notify_pcm(chunk)
                 writer.write(chunk)
                 await asyncio.wait_for(writer.drain(), WRITE_TIMEOUT)
                 sent += len(chunk)
@@ -104,6 +122,8 @@ class R1Playback:
         sent = 0
         try:
             async for chunk in source:
+                if chunk:
+                    self._notify_pcm(chunk)
                 await self._via.send_pcm(chunk)
                 sent += len(chunk)
         except (OSError, TimeoutError, ConnectionError) as exc:

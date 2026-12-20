@@ -24,6 +24,11 @@ from .const import (
                     CONF_DUPLEX_DUCK, CONF_DUPLEX_DUCK_DB, CONF_DUPLEX_HANGOVER,
                     CONF_DUPLEX_VONG_TRE, CONF_DUPLEX_VONG_TRE_CAO_MS, CONF_DUPLEX_VONG_TRE_THAP_MS, CONF_DUPLEX_VONG_TRE_TY_LE,
                     CONF_DUPLEX_GHI_MAU, DEFAULT_DUPLEX_GHI_MAU,
+                    CONF_DUPLEX_MIC_GAIN_DB, DEFAULT_DUPLEX_MIC_GAIN_DB,
+                    CONF_DUPLEX_CONG_ON, DEFAULT_DUPLEX_CONG_ON,
+                    CONF_DUPLEX_CONG_ON_NGUONG_DB, DEFAULT_DUPLEX_CONG_ON_NGUONG_DB,
+                    CONF_DUPLEX_CONG_ON_GIAM_DB, DEFAULT_DUPLEX_CONG_ON_GIAM_DB,
+                    CONF_DUPLEX_CONG_ON_DUOI_MS, DEFAULT_DUPLEX_CONG_ON_DUOI_MS,
                     CONF_DUPLEX_MAX_S, CONF_DUPLEX_PREROLL, CONF_DUPLEX_VAD_THRESHOLD,
                     DEFAULT_DUPLEX_DUCK, DEFAULT_DUPLEX_DUCK_DB, DEFAULT_DUPLEX_HANGOVER,
                     DEFAULT_DUPLEX_VONG_TRE, DEFAULT_DUPLEX_VONG_TRE_CAO_MS, DEFAULT_DUPLEX_VONG_TRE_THAP_MS, DEFAULT_DUPLEX_VONG_TRE_TY_LE,
@@ -133,6 +138,11 @@ _GOC = {
     CONF_DUPLEX_VONG_TRE: DEFAULT_DUPLEX_VONG_TRE, CONF_DUPLEX_VONG_TRE_THAP_MS: DEFAULT_DUPLEX_VONG_TRE_THAP_MS,
     CONF_DUPLEX_VONG_TRE_CAO_MS: DEFAULT_DUPLEX_VONG_TRE_CAO_MS, CONF_DUPLEX_VONG_TRE_TY_LE: DEFAULT_DUPLEX_VONG_TRE_TY_LE,
     CONF_DUPLEX_GHI_MAU: DEFAULT_DUPLEX_GHI_MAU,
+    CONF_DUPLEX_MIC_GAIN_DB: DEFAULT_DUPLEX_MIC_GAIN_DB,
+    CONF_DUPLEX_CONG_ON: DEFAULT_DUPLEX_CONG_ON,
+    CONF_DUPLEX_CONG_ON_NGUONG_DB: DEFAULT_DUPLEX_CONG_ON_NGUONG_DB,
+    CONF_DUPLEX_CONG_ON_GIAM_DB: DEFAULT_DUPLEX_CONG_ON_GIAM_DB,
+    CONF_DUPLEX_CONG_ON_DUOI_MS: DEFAULT_DUPLEX_CONG_ON_DUOI_MS,
     CONF_WAKE_ENABLE: DEFAULT_WAKE_ENABLE, CONF_WAKE_WORD: DEFAULT_WAKE_WORD,
     CONF_WAKE_SENSITIVITY: DEFAULT_WAKE_SENSITIVITY,
     CONF_ADB_SERVER: DEFAULT_ADB_SERVER, CONF_ADB_MODE: DEFAULT_ADB_MODE, CONF_ADB_TU_DONG: False, CONF_PHIM_MA: DEFAULT_PHIM_MA, CONF_PHIM_NGUON: DEFAULT_PHIM_NGUON,
@@ -320,7 +330,12 @@ class R1OptionsFlow(OptionsFlowWithReload):
                 CONF_DUPLEX_VONG_TRE_THAP_MS: user_input[CONF_DUPLEX_VONG_TRE_THAP_MS],
                 CONF_DUPLEX_VONG_TRE_CAO_MS: user_input[CONF_DUPLEX_VONG_TRE_CAO_MS],
                 CONF_DUPLEX_VONG_TRE_TY_LE: user_input[CONF_DUPLEX_VONG_TRE_TY_LE],
-                CONF_DUPLEX_GHI_MAU: user_input.get(CONF_DUPLEX_GHI_MAU, DEFAULT_DUPLEX_GHI_MAU)})
+                CONF_DUPLEX_GHI_MAU: user_input.get(CONF_DUPLEX_GHI_MAU, DEFAULT_DUPLEX_GHI_MAU),
+                CONF_DUPLEX_MIC_GAIN_DB: user_input[CONF_DUPLEX_MIC_GAIN_DB],
+                CONF_DUPLEX_CONG_ON: user_input.get(CONF_DUPLEX_CONG_ON, DEFAULT_DUPLEX_CONG_ON),
+                CONF_DUPLEX_CONG_ON_NGUONG_DB: user_input[CONF_DUPLEX_CONG_ON_NGUONG_DB],
+                CONF_DUPLEX_CONG_ON_GIAM_DB: user_input[CONF_DUPLEX_CONG_ON_GIAM_DB],
+                CONF_DUPLEX_CONG_ON_DUOI_MS: user_input[CONF_DUPLEX_CONG_ON_DUOI_MS]})
         v = {}
         talk = TalkSettings.from_entry(entry)
         duplex = DuplexSettings.from_entry(entry)
@@ -380,4 +395,18 @@ class R1OptionsFlow(OptionsFlowWithReload):
                 vol.All(vol.Coerce(float), vol.Range(min=0.5, max=8)),
             vol.Required(CONF_DUPLEX_GHI_MAU,
                          default=bool(v.get(CONF_DUPLEX_GHI_MAU, duplex.ghi_mau))): bool,
+            vol.Required(CONF_DUPLEX_MIC_GAIN_DB,
+                         default=v.get(CONF_DUPLEX_MIC_GAIN_DB, duplex.mic_gain_db)):
+                vol.All(vol.Coerce(float), vol.Range(min=0, max=30)),
+            vol.Required(CONF_DUPLEX_CONG_ON,
+                         default=bool(v.get(CONF_DUPLEX_CONG_ON, duplex.cong_on))): bool,
+            vol.Required(CONF_DUPLEX_CONG_ON_NGUONG_DB,
+                         default=v.get(CONF_DUPLEX_CONG_ON_NGUONG_DB, duplex.cong_on_nguong_db)):
+                vol.All(vol.Coerce(float), vol.Range(min=3, max=25)),
+            vol.Required(CONF_DUPLEX_CONG_ON_GIAM_DB,
+                         default=v.get(CONF_DUPLEX_CONG_ON_GIAM_DB, duplex.cong_on_giam_db)):
+                vol.All(vol.Coerce(float), vol.Range(min=6, max=40)),
+            vol.Required(CONF_DUPLEX_CONG_ON_DUOI_MS,
+                         default=v.get(CONF_DUPLEX_CONG_ON_DUOI_MS, duplex.cong_on_duoi_ms)):
+                vol.All(vol.Coerce(float), vol.Range(min=50, max=1000)),
         }))

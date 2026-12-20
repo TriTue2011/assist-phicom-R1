@@ -66,6 +66,7 @@ class R1Mic:
         self.noise = NoiseSettings()
         self.agc = AgcSettings()
         self.limiter = LimiterSettings()
+        self._dsp_ver: int = 0
         self.muted = False
         self.assist_on = True   # công tắc Assist: tắt thì vệ tinh không nghe/không trả lời
         #: Số bên đang xin luồng chạy (chỉ có nghĩa khi ``on_demand``).
@@ -87,6 +88,7 @@ class R1Mic:
         self._writer: asyncio.StreamWriter | None = None
         self._kick = asyncio.Event()
         self._on_chunk: list[Callable[[bytes], None]] = []
+        self._on_raw_chunk: list[Callable[[bytes], None]] = []
         self._on_state: list[Callable[[], None]] = []
         self._on_link: list[Callable[[], None]] = []
 
@@ -174,6 +176,12 @@ class R1Mic:
     def _phat(self, chunk: bytes, chain: MicChain) -> MicChain:
         """Khuếch đại → DSP → phát cho mọi chunk listener. Trả chuỗi DSP đang dùng (bộ lọc
         hỏng thì thay chuỗi mới và phát khúc gốc, không đứt luồng)."""
+        if self._on_raw_chunk:
+            for cb in list(self._on_raw_chunk):
+                try:
+                    cb(chunk)
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("R1 mic: raw chunk listener failed")
         chunk = amplify(chunk, self.gain_db)
         if chain.active:
             try:
@@ -191,6 +199,12 @@ class R1Mic:
     def add_chunk_listener(self, cb: Callable[[bytes], None]) -> Callable[[], None]:
         self._on_chunk.append(cb)
         return lambda: self._on_chunk.remove(cb)
+
+    def add_raw_chunk_listener(self, cb: Callable[[bytes], None]) -> Callable[[], None]:
+        """Nhận khung PCM thô TRƯỚC ``amplify`` và chuỗi DSP (Assist). Dùng cho đàm thoại song công
+        để tự đặt mức tăng riêng, khử vọng trước, rồi mới khử ồn và cổng ồn."""
+        self._on_raw_chunk.append(cb)
+        return lambda: self._on_raw_chunk.remove(cb)
 
     def add_state_listener(self, cb: Callable[[], None]) -> Callable[[], None]:
         self._on_state.append(cb)
@@ -252,6 +266,8 @@ class R1Mic:
         self.noise = noise or self.noise
         self.agc = agc or self.agc
         self.limiter = limiter or self.limiter
+        self._dsp_ver += 1
+        self._inbound_chain = None
 
     def set_assist(self, on: bool) -> None:
         if on == self.assist_on:
@@ -312,6 +328,7 @@ class R1Mic:
             asyncio.open_connection(self.host, self.port), CONNECT_TIMEOUT)
         self._writer = writer
         chain = MicChain(self.noise, self.agc, self.limiter)
+        dsp_ver = self._dsp_ver
         try:
             while True:
                 chunk = await asyncio.wait_for(reader.readexactly(MIC_CHUNK), READ_TIMEOUT)
@@ -325,6 +342,9 @@ class R1Mic:
                     self._set_connected(True)
                 if self._holds:
                     continue          # nửa công: luồng sống nhưng không phát cho ai
+                if dsp_ver != self._dsp_ver:
+                    chain = MicChain(self.noise, self.agc, self.limiter)
+                    dsp_ver = self._dsp_ver
                 chain = self._phat(chunk, chain)
         except asyncio.IncompleteReadError:
             self._lost("stream ended")

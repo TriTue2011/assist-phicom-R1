@@ -176,7 +176,17 @@ _GOC = dict(talk_threshold_db=-45.0, talk_silence_s=1.5, talk_preroll_s=0.3, tal
             duplex_vad_threshold=const.DEFAULT_DUPLEX_VAD_THRESHOLD,
             duplex_preroll_s=const.DEFAULT_DUPLEX_PREROLL,
             duplex_hangover_s=const.DEFAULT_DUPLEX_HANGOVER, duplex_max_s=const.DEFAULT_DUPLEX_MAX_S,
-            duplex_duck=const.DEFAULT_DUPLEX_DUCK, duplex_duck_db=const.DEFAULT_DUPLEX_DUCK_DB)
+            duplex_duck=const.DEFAULT_DUPLEX_DUCK, duplex_duck_db=const.DEFAULT_DUPLEX_DUCK_DB,
+            duplex_vong_tre=const.DEFAULT_DUPLEX_VONG_TRE,
+            duplex_vong_tre_thap_ms=const.DEFAULT_DUPLEX_VONG_TRE_THAP_MS,
+            duplex_vong_tre_cao_ms=const.DEFAULT_DUPLEX_VONG_TRE_CAO_MS,
+            duplex_vong_tre_ty_le=const.DEFAULT_DUPLEX_VONG_TRE_TY_LE,
+            duplex_ghi_mau=const.DEFAULT_DUPLEX_GHI_MAU,
+            duplex_mic_gain_db=const.DEFAULT_DUPLEX_MIC_GAIN_DB,
+            duplex_cong_on=const.DEFAULT_DUPLEX_CONG_ON,
+            duplex_cong_on_nguong_db=const.DEFAULT_DUPLEX_CONG_ON_NGUONG_DB,
+            duplex_cong_on_giam_db=const.DEFAULT_DUPLEX_CONG_ON_GIAM_DB,
+            duplex_cong_on_duoi_ms=const.DEFAULT_DUPLEX_CONG_ON_DUOI_MS)
 
 
 async def test_mac_dinh_options_tat_het(hass, r1):
