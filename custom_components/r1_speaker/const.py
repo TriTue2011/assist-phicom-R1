@@ -157,8 +157,13 @@ MIC_QUEUE_CHUNKS = 8
 #: Hàng đợi tiếng đi VỀ loa (đàm thoại, song công): trần số khúc. Đầy thì bỏ khúc cũ nhất (hang_doi.day_bo_cu_nhat), không
 #: để kênh phát tắc làm RAM phình (PCM 16 kHz mono ≈ 32 KB/giây).
 PLAY_QUEUE_CHUNKS = 200
-#: Hàng đợi phát riêng cho phiên song công: tối đa ~16 khúc (≈ 320 ms với khung 20 ms) để tránh tích tụ trễ 1–4 s trước loa.
+#: [CŨ — đã thay bằng trần theo ms bên dưới, giữ lại cho tương thích ngược]
+#: Hàng đợi phát riêng cho phiên song công: tối đa ~16 khúc (≈ 320 ms với khung 20 ms).
 DUPLEX_PLAY_QUEUE_CHUNKS = 16
+#: Trần hàng đợi phát riêng cho phiên song công theo thời lượng (ms) để giữ trễ thấp và ổn định.
+DUPLEX_PLAY_QUEUE_MAX_MS = 120
+DUPLEX_PLAY_QUEUE_MAX_BYTES = int(DUPLEX_PLAY_QUEUE_MAX_MS * MIC_RATE * 2 // 1000)
+DUPLEX_PLAY_QUEUE_MAX_ITEMS = 64
 #: Một luồng ADB ghép kênh (adb_client) chứa tối đa ngần này khúc chưa ai đọc; vượt thì đóng luồng đó với cảnh báo thay vì
 #: để RAM tăng vô hạn.
 ADB_QUEUE_TOI_DA_KHUC = 4096

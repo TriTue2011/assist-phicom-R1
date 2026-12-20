@@ -10,7 +10,7 @@ public final class BaoCao {
     private BaoCao() { }
 
     /** Phai khop android:versionName trong AndroidManifest (co test canh). */
-    public static final String PHIEN_BAN = "1.4";
+    public static final String PHIEN_BAN = "1.5";
     public static final String[] KHA_NANG = {"den", "am_luong", "bluetooth", "he_thong", "phim", "phim_cd", "ung_dung"};
     public static final long CHU_KY_MS = 60000;
     /** Cac goi HA cai/cap nhat tren loa (khop apk/bo-cai.json): APK tu bao phien ban de HA biet ca khi KHONG co ADB. */

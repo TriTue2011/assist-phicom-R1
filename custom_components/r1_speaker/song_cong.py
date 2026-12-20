@@ -43,7 +43,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from . import const
-from .hang_doi import day_bo_cu_nhat
+from .hang_doi import HangDoiPhatMs
 from .cong_vao import tu_choi_401, xac_thuc
 from .dam_thoai import NHAN_KHONG_RO, R1SessionBusy, R1Talk, lam_sach_nhan
 from .cong_on import CongOnThichNghi
@@ -172,9 +172,10 @@ class R1Duplex:
         self._unsub_link: Callable[[], None] | None = None
         self._unsub_play: Callable[[], None] | None = None
         self._watchdog: asyncio.Task | None = None
-        self._hang: asyncio.Queue[bytes | None] | None = None
+        self._hang: HangDoiPhatMs | None = None
         self._play_task: asyncio.Task | None = None
         self._last_play = 0.0                # lần cuối có tiếng bơm xuống loa (monotonic)
+        self._dat_lai_tre_phat()
         self.ptt = False                     # điện thoại đang GIỮ nút nói (báo qua WebSocket): luôn có quyền nói
         self._phone_noi_den = 0.0            # điện thoại có tiếng (VOX) tới thời điểm này
         self._huong_da_bao = "loa"
@@ -266,6 +267,44 @@ class R1Duplex:
         """Phiên mở và bơm phát xuống loa đang chạy."""
         return self.active and self._play_task is not None
 
+    def _dat_lai_tre_phat(self) -> None:
+        self._tre_phat_hien_ms: float | None = None
+        self._tre_phat_tb_ms: float | None = None
+        self._tre_phat_max_ms: float = 0.0
+        self._tre_cho_hang_ms: float = 0.0
+        self._tre_ghi_r1_ms: float = 0.0
+        self._tre_hang_ms: float = 0.0
+        self._tre_hang_max_ms: float = 0.0
+        self._tre_khuc_ms: float = 0.0
+        self._tre_so_khuc: int = 0
+        self._tre_bo_khuc: int = 0
+        self._tre_bo_byte: int = 0
+        self._tre_luc_den_s: float | None = None
+        self._tre_luc_ghi_s: float | None = None
+        self._tre_notify_luc: float = 0.0
+
+    @property
+    def tre_phat_ms(self) -> float | None:
+        return round(self._tre_phat_tb_ms, 1) if self._tre_phat_tb_ms is not None else None
+
+    def tre_phat_chi_tiet(self) -> dict:
+        return {
+            "hien_ms": round(self._tre_phat_hien_ms, 1) if self._tre_phat_hien_ms is not None else None,
+            "tb_ms": round(self._tre_phat_tb_ms, 1) if self._tre_phat_tb_ms is not None else None,
+            "max_ms": round(self._tre_phat_max_ms, 1) if self._tre_so_khuc else None,
+            "cho_hang_ms": round(self._tre_cho_hang_ms, 1) if self._tre_so_khuc else None,
+            "ghi_r1_ms": round(self._tre_ghi_r1_ms, 1) if self._tre_so_khuc else None,
+            "hang_ms": round(self._tre_hang_ms, 1),
+            "hang_max_ms": round(self._tre_hang_max_ms, 1),
+            "khuc_ms": round(self._tre_khuc_ms, 1) if self._tre_so_khuc else None,
+            "so_khuc": self._tre_so_khuc,
+            "bo_khuc": self._tre_bo_khuc,
+            "bo_byte": self._tre_bo_byte,
+            "luc_den_s": round(self._tre_luc_den_s, 3) if self._tre_luc_den_s is not None else None,
+            "luc_ghi_s": round(self._tre_luc_ghi_s, 3) if self._tre_luc_ghi_s is not None else None,
+            "tran_ms": const.DUPLEX_PLAY_QUEUE_MAX_MS,
+        }
+
     def as_attributes(self) -> dict:
         g = self._gate
         vao = g.seen if g else 0
@@ -278,6 +317,8 @@ class R1Duplex:
             "song_cong_khung_chuyen": chuyen,
             "song_cong_khung_bo": max(0, vao - chuyen) + self.duck_dropped,
             "song_cong_ket_thuc_gan_nhat": self.last_end,
+            "tre_phat_ms": self.tre_phat_ms,
+            "tre_phat": self.tre_phat_chi_tiet(),
             "khu_vong": self._do_khu_vong(),
             "khu_on_song_cong": self._ns is not None,
             "cong_on": self._cong_on.mo_ta() if self._cong_on is not None else None,
@@ -350,6 +391,7 @@ class R1Duplex:
         self.play_seconds = 0.0
         self.duck_dropped = 0
         self._last_play = 0.0
+        self._dat_lai_tre_phat()
         self.ptt = False
         self._phone_noi_den = 0.0
         self._huong_da_bao = self.huong
@@ -413,7 +455,7 @@ class R1Duplex:
             self._unsub_play()
             self._unsub_play = None
         if self._hang is not None:
-            day_bo_cu_nhat(self._hang, None)      # bơm phát kết thúc → async_play đóng kênh
+            self._hang.day_ket_thuc()      # bơm phát kết thúc → async_play đóng kênh
             self._hang = None
         if self._release is not None:
             self._release()
@@ -608,18 +650,105 @@ class R1Duplex:
         elif bay_gio >= self._phone_noi_den:
             return
         if self._hang is None or self._play_task is None or self._play_task.done():
-            self._hang = asyncio.Queue(maxsize=const.DUPLEX_PLAY_QUEUE_CHUNKS)
+            self._hang = HangDoiPhatMs(
+                max_ms=const.DUPLEX_PLAY_QUEUE_MAX_MS,
+                byte_moi_giay=const.PLAY_RATE * 2,
+                max_khuc=const.DUPLEX_PLAY_QUEUE_MAX_ITEMS,
+            )
             self._play_task = self.hass.async_create_background_task(
                 self._phat(), "r1_speaker duplex play")
-        self._last_play = time.monotonic()
-        day_bo_cu_nhat(self._hang, pcm)
+        bay_gio = time.monotonic()
+        self._last_play = bay_gio
+        bo_truoc_khuc = self._hang.da_bo_khuc
+        bo_truoc_byte = self._hang.da_bo_byte
+        da_bo, hang_ms = self._hang.day(pcm, bay_gio)
+        self._tre_bo_khuc += self._hang.da_bo_khuc - bo_truoc_khuc
+        self._tre_bo_byte += self._hang.da_bo_byte - bo_truoc_byte
+        self._tre_hang_ms = hang_ms
+        if hang_ms > self._tre_hang_max_ms:
+            self._tre_hang_max_ms = hang_ms
+        if da_bo and _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug(
+                "song công: hàng đợi phát tràn (>%d ms) — bỏ khúc cũ nhất (hàng=%.1f ms, tổng bỏ=%d)",
+                const.DUPLEX_PLAY_QUEUE_MAX_MS,
+                hang_ms,
+                self._tre_bo_khuc,
+            )
 
-    async def _nguon(self, hang: asyncio.Queue) -> AsyncIterator[bytes]:
-        while (khuc := await hang.get()) is not None:
-            self._last_play = time.monotonic()
+    def _ghi_nhan_tre_phat(
+        self,
+        t_vao: float,
+        t_bat_dau_ghi: float,
+        t_ghi_xong: float,
+        so_byte: int,
+        hang_con_ms: float,
+        bo_khuc: int,
+        bo_byte: int,
+    ) -> None:
+        t0 = self.started_at if self.started_at is not None else t_vao
+        t_den_s = max(0.0, t_vao - t0)
+        t_gui_s = max(0.0, t_ghi_xong - t0)
+        cho_hang_ms = max(0.0, (t_bat_dau_ghi - t_vao) * 1000.0)
+        ghi_r1_ms = max(0.0, (t_ghi_xong - t_bat_dau_ghi) * 1000.0)
+        tong_ms = max(0.0, (t_ghi_xong - t_vao) * 1000.0)
+        khuc_ms = so_byte * 1000.0 / (const.PLAY_RATE * 2)
+        self._tre_phat_hien_ms = tong_ms
+        self._tre_phat_tb_ms = (
+            tong_ms if self._tre_phat_tb_ms is None else (0.8 * self._tre_phat_tb_ms + 0.2 * tong_ms)
+        )
+        if tong_ms > self._tre_phat_max_ms:
+            self._tre_phat_max_ms = tong_ms
+        self._tre_cho_hang_ms = cho_hang_ms
+        self._tre_ghi_r1_ms = ghi_r1_ms
+        self._tre_hang_ms = hang_con_ms
+        self._tre_khuc_ms = khuc_ms
+        self._tre_so_khuc += 1
+        self._tre_bo_khuc = max(self._tre_bo_khuc, bo_khuc)
+        self._tre_bo_byte = max(self._tre_bo_byte, bo_byte)
+        self._tre_luc_den_s = t_den_s
+        self._tre_luc_ghi_s = t_gui_s
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug(
+                "song công trễ phát: đến=+%.3fs gửi=+%.3fs chờ=%.1fms ghi=%.1fms "
+                "tổng=%.1fms hàng=%.1fms khúc=%dB bỏ=%d",
+                t_den_s,
+                t_gui_s,
+                cho_hang_ms,
+                ghi_r1_ms,
+                tong_ms,
+                hang_con_ms,
+                so_byte,
+                self._tre_bo_khuc,
+            )
+        if self._gm is not None and self._gm.dang_ghi and hasattr(self._gm, "ghi_tre_phat"):
+            self._gm.ghi_tre_phat(
+                t_den_s=t_den_s,
+                t_gui_s=t_gui_s,
+                cho_hang_ms=cho_hang_ms,
+                ghi_r1_ms=ghi_r1_ms,
+                tre_phat_ms=tong_ms,
+                hang_ms=hang_con_ms,
+                so_byte=so_byte,
+                bo_khuc=self._tre_bo_khuc,
+            )
+        if t_ghi_xong - self._tre_notify_luc >= 1.0 or self._tre_so_khuc == 1:
+            self._tre_notify_luc = t_ghi_xong
+            self._notify()
+
+    async def _nguon(self, hang: HangDoiPhatMs) -> AsyncIterator[bytes]:
+        while (muc := await hang.lay()) is not None:
+            khuc, t_vao = muc
+            t_bat_dau_ghi = time.monotonic()
+            hang_con_ms = hang.do_sau_ms
+            self._last_play = t_bat_dau_ghi
             if self._unsub_play is None:
                 self._ghi_nhan_ref(khuc)
             yield khuc
+            t_ghi_xong = time.monotonic()
+            self._ghi_nhan_tre_phat(
+                t_vao, t_bat_dau_ghi, t_ghi_xong, len(khuc),
+                hang_con_ms, self._tre_bo_khuc, self._tre_bo_byte,
+            )
 
     async def _phat(self) -> None:
         hang = self._hang

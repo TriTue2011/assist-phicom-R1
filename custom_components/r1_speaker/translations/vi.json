@@ -179,6 +179,9 @@
       },
       "khoi_dong_lai_cuoi": {
         "name": "Lần khởi động lại cuối"
+      },
+      "tre_phat_ms": {
+        "name": "Độ trễ phát loa"
       }
     },
     "media_player": {

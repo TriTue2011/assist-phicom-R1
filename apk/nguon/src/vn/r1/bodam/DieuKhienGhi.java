@@ -89,6 +89,7 @@ public final class DieuKhienGhi {
     public static Socket ketNoiCoTimeout(String host, int port) throws IOException {
         Socket s = new Socket();
         s.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+        try { s.setTcpNoDelay(true); } catch (IOException ignored) { } // khung PCM nhỏ đi ngay, không chờ gom (Nagle)
         return s;
     }
 
@@ -352,6 +353,8 @@ public final class DieuKhienGhi {
                             }
                             continue;
                         }
+                        // Socket còn tồn > 200 ms PCM ⇒ bỏ khung này (khung JSON phía trên vẫn xử lý) để trễ không cộng dồn.
+                        if (in.available() > PhatAm.TON_TOI_DA_BYTE) continue;
                         phat.ghi(pcm, len);
                     }
                 } catch (java.io.IOException | RuntimeException ignored) {

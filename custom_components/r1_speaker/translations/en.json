@@ -179,6 +179,9 @@
       },
       "khoi_dong_lai_cuoi": {
         "name": "Last restart"
+      },
+      "tre_phat_ms": {
+        "name": "Playback latency"
       }
     },
     "media_player": {

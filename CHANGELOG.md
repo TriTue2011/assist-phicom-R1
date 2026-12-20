@@ -1,5 +1,27 @@
 # Lịch sử thay đổi (Changelog)
 
+## 0.17.6 — Giảm trễ phát loa song công xuống ≤ 120 ms và thêm đo trễ thực (20/12)
+
+Giảm bộ đệm phát trước khi PCM xuống loa R1 và bổ sung đo trễ chạy thật để xác định rõ phần trễ còn lại nằm phía loa/APK.
+
+### Thay đổi chính
+- **Hàng đợi phát song công giới hạn theo ms (`const.py`, `hang_doi.py`, `song_cong.py`)**:
+  - Thêm `HangDoiPhatMs` và hằng `DUPLEX_PLAY_QUEUE_MAX_MS = 120` (`3840` byte ở 16 kHz PCM16 mono), `DUPLEX_PLAY_QUEUE_MAX_BYTES = 3840`, `DUPLEX_PLAY_QUEUE_MAX_ITEMS = 64` thay cho `DUPLEX_PLAY_QUEUE_CHUNKS = 16` (từng phình tới 1,0–2,0 s với khúc 64–128 ms).
+  - Tràn trần thì bỏ khúc cũ nhất; giữ nguyên một khúc đơn lẻ khi hàng đợi đang rỗng để không cắt cụt dữ liệu POST một cục.
+- **Ghi TCP không đệm (`playback.py`, `mic_server.py`)**:
+  - Bật `TCP_NODELAY` trên socket phát riêng (`R1Playback.async_play`) và kết nối APK (`R1MicServer._handle`) để bỏ trễ gom gói Nagle.
+- **Giảm đệm thu ở trình duyệt (`www/r1-talk-card.js`)**:
+  - Hạ `createScriptProcessor(2048, 1, 1)` (128 ms) xuống `createScriptProcessor(512, 1, 1)` (32 ms) ở 16 kHz.
+- **Đo trễ phát chạy thật (`song_cong.py`, `ghi_mau.py`, `sensor.py`, `translations/*.json`, `strings.json`)**:
+  - Thêm cảm biến chẩn đoán `sensor.r1_tre_phat_ms` và thuộc tính `tre_phat_ms` / `tre_phat` trên `sensor.r1_trang_thai_mic`, kèm log mức `DEBUG` (thời điểm tới HA, thời điểm ghi xong xuống R1, chờ hàng đợi, ghi R1, độ sâu hàng đợi ms, số khúc bỏ).
+  - Ghi thêm `tre_phat.json` (tối đa 4000 mẫu, có `min/p50/p95/max`, `hang_max_ms`, `bo_khuc_tong`) khi bật `duplex_ghi_mau`.
+- **APK loa `vn.r1.bodam` 1.5 (versionCode 6, cùng chứng thư → cài đè)**:
+  - `PhatAm.java`: đệm `AudioTrack` từ `max(minBuf, 3200) * 2` (≥ 200 ms) xuống `max(minBuf, 1920)` (≥ 60 ms).
+  - `DieuKhienGhi.java`: bật `setTcpNoDelay(true)` khi nối HA; socket còn tồn > 200 ms PCM thì bỏ khung PCM (khung JSON điều khiển vẫn xử lý) để trễ không cộng dồn thành 1–2 s.
+  - Mẫu thật `mau-that-1220/` từng đo đường bao `ref.wav → mic_tho.wav` 820–1040 ms. Cài APK qua «Cài ứng dụng» của tích hợp rồi đo lại bằng `sensor.r1_tre_phat_ms` + `duplex_ghi_mau`.
+- **Khử vọng AEC**: giữ nguyên `AEC_TRE_BAN_DAU_MS = 420` vì `ref` được trích sau hàng đợi `_hang`.
+- Không thêm thư viện phụ thuộc mới (`requirements: []`).
+
 ## 0.17.5 — Khử ồn xa trên đường cuộc gọi song công (19/12)
 
 Giảm ồn xa và tiếng ù nền trên đường cuộc gọi song công mà vẫn giữ nguyên `mic_gain` cho Assist.

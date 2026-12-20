@@ -13,7 +13,7 @@
  */
 (function () {
   "use strict";
-  var BUILD = "2026-11-10.1";
+  var BUILD = "2026-12-20.1";
 
   var PLATFORM = "r1_speaker";
   var STATUS = { tat: "off", nghe: "listening", gui: "sending" };
@@ -666,7 +666,7 @@
     _dtNoiMic(dt) {
       var self = this, ac = dt.ac;
       var nguon = ac.createMediaStreamSource(dt.stream);
-      var xl = ac.createScriptProcessor(2048, 1, 1);          // cũ nhưng chạy mọi trình duyệt, không cần tệp worklet
+      var xl = ac.createScriptProcessor(512, 1, 1);           // 512 mẫu = 32 ms ở 16 kHz (giảm từ 2048/128 ms); chạy mọi trình duyệt, không cần tệp worklet
       xl.onaudioprocess = function (e) {
         var ws = dt.ws;
         if (!self._dtNoi || !ws || ws.readyState !== 1) return;

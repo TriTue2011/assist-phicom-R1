@@ -77,7 +77,7 @@ def test_danh_sach_dung_ba_ung_dung_va_tep_that_khop_sha256():
     ds = doc_bo_cai()
     assert [(u.id, u.goi, u.phien_ban) for u in ds] == [
         ("player", "com.phicomm.speaker.player", "0.2.5"), ("unisound", "com.phicomm.speaker.device", "V3.2.5.2-"),
-        ("bodam", "vn.r1.bodam", "1.4")]
+        ("bodam", "vn.r1.bodam", "1.5")]
     for u in ds:
         assert hashlib.sha256(ghep_va_kiem(u)).hexdigest() == u.sha256       # tệp thật, kể cả ghép 2 phần của unisound
     assert doc_bo_cai()[1].tep == ("unisound.apk.00", "unisound.apk.01")
@@ -308,12 +308,12 @@ async def test_moi_ung_dung_co_mot_thuc_the_cap_nhat_va_cai_bang_nut(hass, ha_ca
     from homeassistant.helpers.entity_component import async_update_entity
     await async_update_entity(hass, pl)
     st = hass.states.get(pl)
-    assert st.attributes["installed_version"] == "chưa cài" and st.attributes["latest_version"] == "1.4"
+    assert st.attributes["installed_version"] == "chưa cài" and st.attributes["latest_version"] == "1.5"
     assert st.state == "on" and st.attributes["title"].startswith("APK mic")
     await hass.services.async_call("update", "install", {"entity_id": pl}, blocking=True)
     assert any(c.startswith("pm install -r") and "r1-bodam" in c for c in dev.cmds)
     dev.cai_san["vn.r1.bodam"] = ("/data/app/p-1/base.apk",
-                                                 hashlib.md5(ghep_va_kiem(bo.tim("bodam"))).hexdigest(), "1.4")
+                                                 hashlib.md5(ghep_va_kiem(bo.tim("bodam"))).hexdigest(), "1.5")
     bo._nho.clear()                                                          # bỏ bộ nhớ 30 giây của lần đọc trước
     await async_update_entity(hass, pl)
     assert hass.states.get(pl).state == "off"                              # đã cài đúng bản đi kèm: hết «có cập nhật»
@@ -576,10 +576,10 @@ async def _kiem_apk(hass, bo, mic):
     for i in ids:
         await async_update_entity(hass, i)
     st = hass.states.get(bd)
-    assert st.attributes["installed_version"] == "1.3" and st.attributes["latest_version"] == "1.4" and st.state == "on", st.attributes   # có bản mới
+    assert st.attributes["installed_version"] == "1.3" and st.attributes["latest_version"] == "1.5" and st.state == "on", st.attributes   # có bản mới
     assert st.attributes["nguon"] == "apk"
     assert hass.states.get(us).attributes["installed_version"] == "V3.2.5.2-"
-    mic.apk_ver = "1.4"                                                    # đã cập nhật: hết «có bản mới»
+    mic.apk_ver = "1.5"                                                    # đã cập nhật: hết «có bản mới»
     bo._nho.clear()
     await async_update_entity(hass, bd)
     assert hass.states.get(bd).state == "off"

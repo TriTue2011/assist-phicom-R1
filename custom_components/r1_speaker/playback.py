@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import socket
 from collections.abc import AsyncIterator, Callable
 
 from .const import PLAY_RATE
@@ -27,6 +28,17 @@ _LOGGER = logging.getLogger(__name__)
 CONNECT_TIMEOUT = 5.0
 #: Ghi một khúc mà loa không nhận (nghẽn) quá ngần này giây thì coi là hỏng.
 WRITE_TIMEOUT = 5.0
+
+
+def _bat_tcp_nodelay(writer: asyncio.StreamWriter) -> bool:
+    """Tắt thuật toán Nagle (bật TCP_NODELAY) để khung PCM nhỏ đi xuống loa ngay."""
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        return False
+    with contextlib.suppress(OSError, AttributeError):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        return True
+    return False
 
 
 class R1PlayError(Exception):
@@ -98,6 +110,7 @@ class R1Playback:
         except (OSError, TimeoutError) as exc:
             self._lost(f"không nối được: {exc!r}")
             raise R1PlayError(f"{self.host}:{self.port} không nối được: {exc!r}") from exc
+        _bat_tcp_nodelay(writer)
         try:
             async for chunk in source:
                 if reader.at_eof():

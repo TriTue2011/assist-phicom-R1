@@ -30,6 +30,7 @@ import contextlib
 import hmac
 import json
 import logging
+import socket
 from collections.abc import Callable
 from typing import Any
 
@@ -53,6 +54,17 @@ SERVER_TAT, SERVER_NGHE, SERVER_NHAN = "tat", "nghe", "nhan"
 
 def _khung(payload: bytes) -> bytes:
     return len(payload).to_bytes(4, "big") + payload
+
+
+def _bat_tcp_nodelay(writer: asyncio.StreamWriter) -> bool:
+    """Tắt thuật toán Nagle (bật TCP_NODELAY) để khung PCM nhỏ đi xuống loa ngay."""
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        return False
+    with contextlib.suppress(OSError, AttributeError):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        return True
+    return False
 
 
 def _la_khung_json(payload: bytes) -> dict | None:
@@ -352,6 +364,7 @@ class R1MicServer:
                         and self.khi_sai_khoa is not None):
                     self.khi_sai_khoa()
                 return
+            _bat_tcp_nodelay(writer)
             cu, self._writer = self._writer, writer
             if cu is not None:
                 _LOGGER.warning("R1 mic server: loa %s nối lại khi còn luồng cũ — thay luồng cũ (nó đã chết nửa chừng)", ip)

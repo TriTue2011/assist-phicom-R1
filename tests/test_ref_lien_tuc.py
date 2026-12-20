@@ -488,22 +488,27 @@ async def test_ref_khong_thung_khi_duong_duplex_view_co_doan_nho_duoi_vox_va_khu
         assert b"".join(ref_b) == mau_goc
         unsub_b()
 
-        # (c) Tràn hàng đợi DUPLEX_PLAY_QUEUE_CHUNKS (= 16): 24 khúc cũ bị bỏ KHÔNG lọt vào ref
-        assert const.DUPLEX_PLAY_QUEUE_CHUNKS == 16
+        # (c) Tràn hàng đợi theo ms (DUPLEX_PLAY_QUEUE_MAX_MS == 120, DUPLEX_PLAY_QUEUE_MAX_BYTES == 3840):
+        # với 40 khúc 10 ms (160 mẫu = 320 B/khúc), giữ đúng 12 khúc cuối (120 ms), bỏ 28 khúc cũ không lọt vào ref hay loa.
+        assert const.DUPLEX_PLAY_QUEUE_MAX_MS == 120
+        assert const.DUPLEX_PLAY_QUEUE_MAX_BYTES == 3840
+        so_giu = const.DUPLEX_PLAY_QUEUE_MAX_BYTES // 320
+        assert so_giu == 12
         goc_len_c = len(srv.all_bytes)
         ref_c: list[bytes] = []
         unsub_c = playback.add_pcm_listener(ref_c.append)
         await duplex.async_start("tran-hang-doi")
 
         tong_khuc = [_tao_khuc(1000 + i, 160) for i in range(40)]
-        # Bơm liên tiếp đồng bộ trước khi _phat() chạy để kích hoạt day_bo_cu_nhat
+        # Bơm liên tiếp đồng bộ trước khi _phat() chạy để kích hoạt bỏ khúc cũ nhất
         for k in tong_khuc:
             duplex.feed_playback(k, vox=False)
 
-        giu_lai = tong_khuc[-const.DUPLEX_PLAY_QUEUE_CHUNKS:]
-        bi_bo = tong_khuc[:-const.DUPLEX_PLAY_QUEUE_CHUNKS]
+        giu_lai = tong_khuc[-so_giu:]
+        bi_bo = tong_khuc[:-so_giu]
+        assert len(bi_bo) == 28
         bytes_giu = b"".join(giu_lai)
-        await _cho(lambda: len(ref_c) == const.DUPLEX_PLAY_QUEUE_CHUNKS and len(srv.all_bytes) - goc_len_c == len(bytes_giu))
+        await _cho(lambda: len(ref_c) == so_giu and len(srv.all_bytes) - goc_len_c == len(bytes_giu))
 
         assert ref_c == giu_lai
         assert srv.all_bytes[goc_len_c:] == bytes_giu
