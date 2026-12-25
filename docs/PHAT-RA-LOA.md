@@ -17,6 +17,13 @@ trước đó phải thêm tay tích hợp `dlna_dmr`).
    và trên thẻ R1. Hỏi lại renderer có chu kỳ chỉ **khi đang phát** (2,9 giây; 1 giây khi đang báo tin) và theo chu kỳ 10 giây
    của tích hợp khi DLNA bật (để thấy cả nhạc do thiết bị khác bật). Idle/tạm dừng thì không hỏi nền.
 
+**Renderer kẹt sau khi Home Assistant khởi động lại mềm** (restart qua giao diện/container: mọi đường tìm đều «không thấy», 1–2 giờ sau mới tự hết
+hoặc phải khởi động lại loa). Tích hợp chống bằng ba lớp: lệnh SOAP gửi `Connection: close` (không để kết nối rảnh nằm ở renderer); địa chỉ mô tả
+được **lưu qua lần khởi động lại của HA** (`.storage/r1_speaker.dmr.<entry_id>`), nên sau khi HA lên lại nối thẳng được mà không cần SSDP; và
+**tự chữa**: lệnh của người dùng (phát, tạm dừng, phát tiếp, dừng, tua) mà không tìm thấy renderer trong khi APK vẫn nối thì tích hợp tắt rồi bật
+lại DLNA của loa (renderer dựng lại từ đầu) và chờ tối đa 15 giây cho renderer lên rồi làm tiếp. Mỗi 2 phút tối đa một lần; vòng hỏi trạng thái nền
+và tin báo song song không tự chữa.
+
 `tts.speak` và `media_player.play_media` đều đi đường này; `media-source://` được giải ra URL, URL tương đối được đổi thành địa chỉ
 HA mà loa tới được. Âm lượng chỉnh bằng `number.phicomm_r1_volume` (đường APK có sẵn).
 

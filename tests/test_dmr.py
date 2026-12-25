@@ -243,3 +243,108 @@ async def test_tua_loa_tu_choi_thap_phan_thi_ha_xuong_nguyen_giay_va_nho(dmr, fa
     n = len(fake.called("Seek"))
     await dmr.async_tua(10.2)
     assert len(fake.called("Seek")) == n + 1 and fake.called("Seek")[-1]["Target"] == "0:00:10"   # nhớ: không thử thập phân nữa
+
+
+# ── renderer kẹt sau khi HA khởi động lại mềm (người dùng 25/12/2026) ───────────────────────────
+async def test_soap_gui_connection_close_khong_de_ket_noi_ranh_o_renderer(dmr, fake):
+    await dmr.async_phat("http://ha/a.mp3", "x")
+    await dmr.async_doc()
+    assert fake.connection and all(c.lower() == "close" for c in fake.connection), fake.connection
+
+
+async def test_nho_dia_chi_mo_ta_qua_lan_khoi_dong_lai_cua_ha(hass, hass_storage, fake):
+    """HA khởi động lại: địa chỉ mô tả đã lưu cho phép nối thẳng renderer, không cần SSDP (cổng chỉ đổi khi LOA khởi động lại)."""
+    with mock.patch.object(dmr_mod, "tim_mo_ta", new=mock.AsyncMock(return_value=fake.location)):
+        d = R1Dmr(hass, "127.0.0.1", kho_id="e1")
+        await d.async_nap()
+        await d.async_doc()
+        await hass.async_block_till_done()
+    from datetime import timedelta
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+    await hass.async_block_till_done()
+    assert hass_storage["r1_speaker.dmr.e1"]["data"] == {"mo_ta": fake.location}
+
+    tim = mock.AsyncMock(return_value=None)                  # sau khi HA khởi động lại: SSDP không trả lời
+    with mock.patch.object(dmr_mod, "tim_mo_ta", new=tim):
+        moi = R1Dmr(hass, "127.0.0.1", kho_id="e1")
+        await moi.async_nap()
+        await moi.async_doc()
+        assert moi.cach_tim == "địa chỉ đã nhớ" and tim.await_count == 0
+
+
+async def test_dia_chi_da_luu_cua_loa_khac_bi_bo(hass, hass_storage):
+    hass_storage["r1_speaker.dmr.e1"] = {"version": 1, "key": "r1_speaker.dmr.e1", "data": {"mo_ta": "http://192.0.2.9:1590/d.xml"}}
+    d = R1Dmr(hass, "127.0.0.1", kho_id="e1")
+    await d.async_nap()
+    assert d.mo_ta_cuoi is None
+
+
+def _dat_dlna(fake, lenh):
+    async def dat(bat):
+        lenh.append(bat)
+        fake.enabled = (lambda: True) if bat else (lambda: False)
+    return dat
+
+
+async def test_lenh_khong_thay_renderer_thi_tat_bat_lai_dlna_roi_chay_tiep(hass, fake):
+    """Renderer kẹt (không trả lời gì) — lệnh của người dùng tự tắt/bật lại DLNA của loa rồi thực hiện, không bắt khởi động lại loa."""
+    lenh = []
+    fake.enabled = lambda: False
+    tim = mock.AsyncMock(side_effect=lambda *a, **kw: fake.location if fake.enabled() else None)
+    with mock.patch.object(dmr_mod, "tim_mo_ta", new=tim), mock.patch.object(dmr_mod, "LAM_MOI_TAT_CHO", 0.01):
+        d = R1Dmr(hass, "127.0.0.1", dat_dlna=_dat_dlna(fake, lenh))
+        await d.async_tiep()
+    assert lenh == [False, True] and fake.called("Play")
+
+
+async def test_hoi_trang_thai_khong_tu_chua(hass, fake):
+    lenh = []
+    fake.enabled = lambda: False
+    with mock.patch.object(dmr_mod, "tim_mo_ta", new=mock.AsyncMock(return_value=None)):
+        d = R1Dmr(hass, "127.0.0.1", dat_dlna=_dat_dlna(fake, lenh))
+        with pytest.raises(R1DmrError):
+            await d.async_doc()
+    assert lenh == []
+
+
+async def test_tu_chua_gian_cach_khong_dao_dlna_lien_tuc(hass, fake):
+    """Loa mất mạng thật: chữa một lần, lệnh kế tiếp trong khoảng giãn cách báo lỗi ngay, không tắt/bật lại nữa."""
+    lenh = []
+    async def dat(bat):
+        lenh.append(bat)                                      # renderer vẫn không lên sau khi bật lại
+    with mock.patch.object(dmr_mod, "tim_mo_ta", new=mock.AsyncMock(return_value=None)), \
+            mock.patch.object(dmr_mod, "LAM_MOI_TAT_CHO", 0.01), mock.patch.object(dmr_mod, "LAM_MOI_CHO_LEN", 0.3):
+        d = R1Dmr(hass, "127.0.0.1", dat_dlna=dat)
+        with pytest.raises(R1DmrError, match="tắt/bật lại DLNA"):
+            await d.async_tam_dung()
+        with pytest.raises(R1DmrError, match="SSDP"):
+            await d.async_tam_dung()
+    assert lenh == [False, True]
+
+
+async def test_tat_dlna_hong_van_bat_lai(hass, fake):
+    lenh = []
+    async def dat(bat):
+        lenh.append(bat)
+        if not bat:
+            raise RuntimeError("APK không nhận lệnh")
+    with mock.patch.object(dmr_mod, "tim_mo_ta", new=mock.AsyncMock(return_value=None)):
+        d = R1Dmr(hass, "127.0.0.1", dat_dlna=dat)
+        with pytest.raises(R1DmrError, match="SSDP"):
+            await d.async_dung()
+    assert lenh == [False, True]
+
+
+async def test_san_sang_tu_chua_khi_renderer_khong_len(hass, fake):
+    lenh = []
+    fake.enabled = lambda: False
+    tim = mock.AsyncMock(side_effect=lambda *a, **kw: fake.location if fake.enabled() else None)
+    with mock.patch.object(dmr_mod, "tim_mo_ta", new=tim), mock.patch.object(dmr_mod, "LAM_MOI_TAT_CHO", 0.01):
+        d = R1Dmr(hass, "127.0.0.1", dat_dlna=_dat_dlna(fake, lenh))
+        with pytest.raises(R1DmrError, match="chưa lên"):
+            await d.async_san_sang(0.3, tu_chua=False)
+        assert lenh == []
+        await d.async_san_sang(3.0, cho_dau=0.3)
+    assert lenh == [False, True] and d.da_noi

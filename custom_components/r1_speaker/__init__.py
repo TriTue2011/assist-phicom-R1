@@ -23,6 +23,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from . import cai_ung_dung, den_chinh, giao_dien, lenh_apk, media_player, nang_cao
@@ -252,7 +253,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: R1ConfigEntry) -> bool:
     coordinator.mic_server.khi_sai_khoa = _mo_cua_ghep
     await coordinator.mic_server.start()
     coordinator.playback = R1Playback(*play_address(entry), via=coordinator.mic_server)
-    coordinator.dmr = R1Dmr(hass, speaker_host(entry))
+    coordinator.dmr = R1Dmr(
+        hass, speaker_host(entry), kho_id=entry.entry_id,
+        dat_dlna=lambda bat: coordinator.async_command(lambda: coordinator.client.set_dlna_open(bat), dlna_open=bat))
+    await coordinator.dmr.async_nap()
 
     async def _lam_moi_loa() -> None:
         if coordinator.lam_moi_loa is not None:
@@ -330,6 +334,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: R1ConfigEntry) -> bool:
 async def async_remove_entry(hass: HomeAssistant, entry: R1ConfigEntry) -> None:
     """Xoá mục: nhả cổng nghe mic nếu máy chủ của mục còn giữ (mục xoá lúc «chưa nạp» thì HA không dỡ tải)."""
     kenh_hub(hass).loai_loa(entry.entry_id)          # NV292: rời mọi kênh đang mở
+    await Store(hass, 1, f"r1_speaker.dmr.{entry.entry_id}").async_remove()   # địa chỉ renderer đã nhớ (dmr.R1Dmr)
     coordinator = getattr(entry, "runtime_data", None)
     if coordinator is not None and getattr(coordinator, "mic_server", None) is not None:
         await coordinator.mic_server.async_close()

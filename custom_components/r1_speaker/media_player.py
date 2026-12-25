@@ -54,7 +54,7 @@ from homeassistant.util import dt as dt_util
 from . import const
 from .const import AIRPLAY_BAT_DAU_TOI_DA, DLNA_READY_TIMEOUT, DOMAIN
 from .settings import am_luong_media, am_luong_tin, airplay_port, ha_url, duong_phat, tts_song_song_airplay, ha_nhac_xuong, ha_nhac_nac
-from .dmr import R1Dmr, R1DmrError, TrangThaiDmr, UocViTri
+from .dmr import CHO_TRUOC_KHI_CHUA, R1Dmr, R1DmrError, TrangThaiDmr, UocViTri
 from .coordinator import R1ConfigEntry, R1Coordinator
 from .client import R1Error
 from .airplay import LoiAirPlay, LoiKhongNoi, NguonChung, PhienAirPlay, tao_nguon
@@ -859,7 +859,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
             data = self.coordinator.data
             if data is None or not data.dlna_open:
                 await self.coordinator.async_command(lambda: self.coordinator.client.set_dlna_open(True), dlna_open=True)
-            await self._dmr.async_san_sang(DLNA_TIN_NGUOC_SAN_SANG)
+            await self._dmr.async_san_sang(DLNA_TIN_NGUOC_SAN_SANG, tu_chua=False)   # tin không chờ tự chữa: về đường thường ngay
             await self._dmr.async_phat(url, "Tin báo")
             han = time.monotonic() + const.ANNOUNCE_START_WAIT
             while True:
@@ -996,11 +996,13 @@ class R1Player(R1Entity, MediaPlayerEntity):
         await self._dung_airplay()                          # bài mới thay phiên AirPlay cũ (nếu có)
         self._duong = "dlna"
         data = self.coordinator.data
-        if data is None or not data.dlna_open:
+        vua_bat = data is None or not data.dlna_open
+        if vua_bat:
             await self.coordinator.async_command(
                 lambda: self.coordinator.client.set_dlna_open(True), dlna_open=True)
         try:
-            await self._dmr.async_san_sang(DLNA_READY_TIMEOUT)
+            # DLNA đã bật sẵn mà vài giây không thấy renderer thì renderer kẹt (thường sau khi HA khởi động lại): tự chữa ngay, khỏi chờ hết hạn.
+            await self._dmr.async_san_sang(DLNA_READY_TIMEOUT, cho_dau=None if vua_bat else CHO_TRUOC_KHI_CHUA)
         except R1DmrError as exc:
             raise HomeAssistantError(str(exc)) from exc
         self._ly_do, self._uri, self._tieu_de = "interrupted", media_id, tieu_de
