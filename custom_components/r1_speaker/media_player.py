@@ -22,8 +22,10 @@ gửi thẳng (RAOP/PCM), giải mã bằng ffmpeg của máy chạy HA; không 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
 import logging
+import sys
 import time
 from dataclasses import replace
 from typing import Any
@@ -89,9 +91,24 @@ MUSIC_SERVICES = False
 #: Khoá trong ``hass.data[DOMAIN]``: các ``R1Player`` đang có mặt, theo entity_id.
 HOA_LOA = "media_players"
 SERVICE_PLAY_GROUP = "play_group"
-#: Tích hợp TriTue YouTube (HACS): khi nó đang phát trên loa này, Bài kế / Bài trước = ``tritue_youtube_player.skip`` cho phiên chứa loa.
+#: Tích hợp TriTue YouTube (HACS): khi nó đang phát trên loa này, Bài kế / Bài trước = ``tritue_youtube_player.skip`` và Dừng =
+#: ``tritue_youtube_player.stop_session`` cho phiên chứa loa.
 YOUTUBE_DOMAIN = "tritue_youtube_player"
 YOUTUBE_SKIP = "skip"
+YOUTUBE_STOP = "stop_session"
+#: Đang trong lệnh ``stop_session`` do chính loa gọi: lệnh Stop nó gửi ngược về loa chỉ dừng renderer (không gọi lại → vòng lặp).
+_DANG_DUNG_PHIEN: contextvars.ContextVar[bool] = contextvars.ContextVar("r1_dang_dung_phien_youtube", default=False)
+
+
+def _tu_youtube() -> bool:
+    """Lệnh đang chạy do chính TriTue YouTube gửi tới loa (nó đang dừng phiên / gỡ loa): chỉ dừng loa, không dừng phiên lần nữa.
+    Lệnh dịch vụ ``blocking`` chạy chung chồng gọi với bên gọi nên dò khung của mô-đun ``tritue_youtube_player`` trên chồng."""
+    f = sys._getframe(1)
+    while f is not None:
+        if YOUTUBE_DOMAIN in f.f_globals.get("__name__", "").split("."):
+            return True
+        f = f.f_back
+    return False
 
 
 @callback
@@ -112,6 +129,22 @@ def phien_youtube(hass: HomeAssistant, entity_id: str) -> tuple[str, str] | None
             if isinstance(s, dict) and s.get("session_id") and entity_id in (s.get("output_entity_ids") or []):
                 return str(entry_id), str(s["session_id"])
     return None
+
+
+async def async_dung_phien_youtube(hass: HomeAssistant, yt: tuple[str, str]) -> None:
+    """``stop_session`` cho phiên ``yt`` — MỘT lần dù nhiều loa của cùng phiên nhận Stop cùng lúc (action ``media_player.media_stop``
+    nhắm nhiều loa: HA chạy song song ``async_media_stop`` từng loa; lệnh thứ hai cho phiên đã hết sẽ báo ``session_not_found``)."""
+    dang = hass.data.setdefault(DOMAIN, {}).setdefault("dung_phien_youtube", {})
+    tac = dang.get(yt)
+    if tac is None:
+        async def _dung() -> None:
+            _DANG_DUNG_PHIEN.set(True)                # chỉ trong tác vụ này (bản sao ngữ cảnh): Stop phiên gửi về loa → chỉ dừng renderer
+            try:
+                await hass.services.async_call(YOUTUBE_DOMAIN, YOUTUBE_STOP, {"entry_id": yt[0], "session_id": yt[1]}, blocking=True)
+            finally:
+                dang.pop(yt, None)
+        tac = dang[yt] = hass.async_create_task(_dung(), f"r1 dừng phiên youtube {yt[1]}")
+    await asyncio.shield(tac)
 
 
 def _dang_ky_phat_nhom(hass: HomeAssistant) -> None:
@@ -192,9 +225,6 @@ class R1Player(R1Entity, MediaPlayerEntity):
     tạm dừng nhạc rồi phát lại sau (``giu_nhac``)."""
 
     _attr_translation_key = "speaker"
-    # Giao diện HA (``computeMediaControls``) chỉ vẽ MỘT nút phát/tạm dừng/dừng khi thực thể hỗ trợ Tạm dừng, nên hộp media không có Stop. Với
-    # ``assumed_state`` nó vẽ riêng Phát, Tạm dừng và Dừng (đã đối chiếu mã nguồn frontend, 28/10/2026; chủ máy: «không có nút stop nhỉ»).
-    _attr_assumed_state = True
     _attr_supported_features = (MediaPlayerEntityFeature.PLAY_MEDIA
                                 | MediaPlayerEntityFeature.MEDIA_ANNOUNCE
                                 | MediaPlayerEntityFeature.PAUSE
@@ -569,7 +599,19 @@ class R1Player(R1Entity, MediaPlayerEntity):
 
     async def async_media_stop(self) -> None:
         """Dừng hẳn. Renderer có thể bỏ qua Stop khi đang nạp luồng (TRANSITIONING) nên một lệnh không đủ — người dùng phải bấm Stop 2–3
-        lần (chủ máy 28/10/2026): kiểm loa đã idle chưa, chưa thì gửi lại (tối đa ``STOP_GUI_LAI`` lần thêm)."""
+        lần (chủ máy 28/10/2026): kiểm loa đã idle chưa, chưa thì gửi lại (tối đa ``STOP_GUI_LAI`` lần thêm).
+
+        Loa đang phát phiên TriTue YouTube: dừng cả PHIÊN (``stop_session``, như Bài kế/Bài trước) — chỉ dừng renderer thì bộ điều khiển
+        YouTube coi là bị ngắt và phát tiếp/bài kế (chủ máy 25/12/2026). Phiên đó gửi Stop ngược về loa → nhánh dưới dừng renderer."""
+        if not _DANG_DUNG_PHIEN.get() and self.hass.services.has_service(YOUTUBE_DOMAIN, YOUTUBE_STOP) and not _tu_youtube():
+            yt = phien_youtube(self.hass, self.entity_id)
+            if yt is not None:
+                try:
+                    await async_dung_phien_youtube(self.hass, yt)
+                except HomeAssistantError as err:      # phiên vừa hết / máy phát lỗi: vẫn phải dừng được loa
+                    _LOGGER.warning("%s: dừng phiên TriTue YouTube %s lỗi (%s) — chỉ dừng loa", self.entity_id, yt[1], err)
+                if self._tt.state == "idle":           # phiên đã gửi Stop về loa (nhánh dưới) — loa im rồi
+                    return
         self._ly_do = "stopped"
         await self._dung_tin_song_song()                  # tin song song cũng phải im khi người dùng Stop
         if self._la_airplay:
