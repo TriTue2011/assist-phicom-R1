@@ -374,6 +374,8 @@ async def test_tin_song_song_khi_nhac_o_airplay_ma_dlna_khong_len_thi_ve_duong_t
     await phat(hass, TTS, announce=True)
     await cho(hass, lambda: [u for u, _ in nguon.goi].count(MUSIC) >= 2)
     assert [u for u, _ in nguon.goi][:3] == [MUSIC, TTS, MUSIC]
+    # tin không được chờ tự chữa renderer (tắt/bật lại DLNA, trễ ~17 giây), kể cả ở bước dọn dẹp
+    assert False not in [m["open"] for m in r1.commands("Set_DLNA_Open")]
 
 
 async def test_ducking_that_qua_mic_server_ha_nhac_roi_tra_dung_muc(hass, r1, dmr, raop, nguon):

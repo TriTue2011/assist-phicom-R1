@@ -152,7 +152,7 @@ class FakeDmr:
     cach_tim = "giả"
     chan_doan: list = []
 
-    async def async_san_sang(self, toi_da): return None
+    async def async_san_sang(self, toi_da, *, tu_chua=True, cho_dau=None): return None
 
     async def async_phat(self, url, tieu_de):
         self.log.append(("play_media", url))

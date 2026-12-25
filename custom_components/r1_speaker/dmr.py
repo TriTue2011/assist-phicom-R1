@@ -380,8 +380,9 @@ class R1Dmr:
     async def async_tam_dung(self) -> None:
         await self._goi(lambda dev: dev.async_pause())
 
-    async def async_dung(self) -> None:
-        await self._goi(lambda dev: dev.async_stop())
+    async def async_dung(self, *, tu_chua: bool = True) -> None:
+        """``tu_chua=False``: dừng để dọn đường (không phải người dùng bấm Dừng) — không thấy renderer thì thôi, không tắt/bật lại DLNA."""
+        await self._goi(lambda dev: dev.async_stop(), tu_chua=tu_chua)
 
     async def async_tua(self, giay: float) -> None:
         async def viec(dev: DmrDevice) -> None:

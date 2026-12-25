@@ -922,7 +922,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
     async def _tat_tin_dlna(self) -> None:
         """Dừng tin trên renderer DLNA và trả cổng ``_doc`` về cho nhạc. Lỗi dừng chỉ ghi nhật ký (renderer có thể đã tắt)."""
         try:
-            await self._dmr.async_dung()
+            await self._dmr.async_dung(tu_chua=False)
         except R1DmrError as exc:
             _LOGGER.debug("%s: dừng tin DLNA lỗi: %s", self.entity_id, exc)
         finally:
@@ -1178,7 +1178,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
         # đã biết cho thấy loa có thể đang phát. Loa idle và chưa nối thì không có gì để dừng (khỏi tốn một lượt dò SSDP).
         if self._dmr.da_noi or self._tt.state in ("playing", "buffering", "paused"):
             try:
-                await self._dmr.async_dung()
+                await self._dmr.async_dung(tu_chua=False)
             except R1DmrError as exc:
                 _LOGGER.debug("%s: không dừng được DLNA trước khi đổi đường: %s", self.entity_id, exc)
 
