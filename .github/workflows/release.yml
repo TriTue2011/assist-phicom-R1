@@ -30,8 +30,11 @@ jobs:
           python3 - <<'PY'
           import json, os, re, subprocess
           version = json.load(open("custom_components/r1_speaker/manifest.json"))["version"]
-          notes = subprocess.run(["git", "log", "-1", "--format=%B", "--", "$3"], capture_output=True, text=True).stdout.strip()
-          notes = notes or f"Phicomm R1 {version}"
+          # Ghi chú = tiêu đề các commit từ thẻ phát hành trước tới nay (bỏ commit «release: v…»).
+          prev = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "HEAD^"], capture_output=True, text=True).stdout.strip()
+          rng = f"{prev}..HEAD" if prev else "HEAD"
+          log = subprocess.run(["git", "log", "--format=- %s", "--invert-grep", "--grep=^release: v", rng], capture_output=True, text=True).stdout.strip()
+          notes = log or f"Phicomm R1 {version}"
           open("release-notes.md", "w", encoding="utf-8").write(notes + "\n")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"version={version}\n")
