@@ -136,6 +136,8 @@ class FakeDMR:
         #: True: nhận ``Play`` nhưng KHÔNG đổi trạng thái (loa chậm nạp luồng: idle mà không báo lỗi)
         self.play_cham = False
         self.uri = ""
+        #: giá trị đầu ``Connection`` của mọi yêu cầu HTTP nhận được (kiểm HA không để kết nối rảnh ở renderer)
+        self.connection: list[str] = []
         self.port = 0
         self._runner = None
 
@@ -147,6 +149,7 @@ class FakeDMR:
         return [a for n, a in self.actions if n == action]
 
     async def _guard(self, handler, request):
+        self.connection.append(request.headers.get("Connection", ""))
         if not self.enabled():
             raise web.HTTPServiceUnavailable()
         return await handler(request)

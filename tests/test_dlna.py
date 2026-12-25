@@ -270,13 +270,71 @@ async def test_loa_co_browse_media_de_hien_trong_trang_phuong_tien_va_duyet_duoc
     assert goc.media_content_id == "media-source://" and goc.can_expand
 
 
-async def test_loa_khai_assumed_state_de_hop_media_cua_ha_ve_rieng_ca_phat_tam_dung_va_dung(hass, r1, dmr):
-    """Giao diện HA chỉ vẽ MỘT nút phát/tạm dừng/dừng nếu thực thể hỗ trợ Tạm dừng (không có Stop); ``assumed_state`` làm nó vẽ riêng ba nút."""
+async def test_loa_mot_nut_phat_tam_dung_khong_assumed_state(hass, r1, dmr):
+    """Hộp media của HA vẽ MỘT nút phát/tạm dừng (chủ máy 25/12/2026 bỏ kiểu tách riêng Phát/Tạm dừng/Dừng nhờ ``assumed_state``)."""
     from homeassistant.components.media_player import MediaPlayerEntityFeature as F
     await _them(hass, r1)
     at = hass.states.get(LOA).attributes
-    assert at["assumed_state"] is True
+    assert not at.get("assumed_state")
     assert all(at["supported_features"] & f for f in (F.PLAY, F.PAUSE, F.STOP))
+
+
+# ── Dừng khi TriTue YouTube đang phát trên loa: dừng cả phiên (chủ máy 25/12/2026) ─────────────────────────────────────────────────────────
+
+async def _phien_youtube_gia(hass, stop_handler):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    MockConfigEntry(domain=r1_mp.YOUTUBE_DOMAIN, entry_id="yt1").add_to_hass(hass)
+    hass.states.async_set("media_player.youtube_player", "playing", {
+        "config_entry_id": "yt1", "sessions": [{"session_id": "s1", "output_entity_ids": [LOA]}]})
+    hass.services.async_register(r1_mp.YOUTUBE_DOMAIN, r1_mp.YOUTUBE_SKIP, lambda c: None)
+    goi = []
+
+    async def stop(call):
+        goi.append(dict(call.data))
+        await stop_handler(call)
+    hass.services.async_register(r1_mp.YOUTUBE_DOMAIN, r1_mp.YOUTUBE_STOP, stop)
+    await hass.async_block_till_done()
+    return goi
+
+
+async def test_dung_loa_dang_phat_youtube_thi_dung_ca_phien(hass, r1, dmr):
+    """Như ``stop_session`` thật: nó gửi Stop ngược về loa — loa chỉ dừng renderer, không gọi lại (không vòng lặp)."""
+    async def stop_session_that(call):
+        await hass.services.async_call("media_player", "media_stop", {"entity_id": LOA}, blocking=True)
+    r1.state["dlna_open"] = False
+    await _them(hass, r1)
+    goi = await _phien_youtube_gia(hass, stop_session_that)
+    await _phat(hass)
+    await hass.services.async_call("media_player", "media_stop", {"entity_id": LOA}, blocking=True)
+    assert goi == [{"entry_id": "yt1", "session_id": "s1"}]
+    assert hass.states.get(LOA).state == "idle" and hass.states.get(LOA).attributes["idle_reason"] == "stopped"
+    assert dmr.called("Stop")
+
+
+async def test_dung_phien_loi_van_dung_loa(hass, r1, dmr):
+    async def hong(call):
+        raise HomeAssistantError("session_not_found")
+    r1.state["dlna_open"] = False
+    await _them(hass, r1)
+    goi = await _phien_youtube_gia(hass, hong)
+    await _phat(hass)
+    await hass.services.async_call("media_player", "media_stop", {"entity_id": LOA}, blocking=True)
+    assert len(goi) == 1 and hass.states.get(LOA).state == "idle"
+
+
+async def test_stop_do_tritue_gui_toi_chi_dung_loa(hass, r1, dmr):
+    """Stop đến từ mã của ``tritue_youtube_player`` (dừng phiên / gỡ loa do nó tự gọi) thì không dừng phiên lần nữa."""
+    r1.state["dlna_open"] = False
+    await _them(hass, r1)
+
+    async def khong_duoc_goi(call):
+        raise AssertionError("không được gọi stop_session")
+    goi = await _phien_youtube_gia(hass, khong_duoc_goi)
+    await _phat(hass)
+    mo_dun = {"__name__": "custom_components.tritue_youtube_player.dung_loa"}
+    exec("async def dung(hass, e):\n    await hass.services.async_call('media_player', 'media_stop', {'entity_id': e}, blocking=True)", mo_dun)
+    await mo_dun["dung"](hass, LOA)
+    assert goi == [] and hass.states.get(LOA).state == "idle"
 
 
 # ── Chọn mục trong media browser «không phát được» (người dùng báo 10/11/2026): URL phải là địa chỉ loa tải được ──────────────────────────────
@@ -311,3 +369,16 @@ async def test_ha_url_da_dat_duoc_dung_lam_goc_va_url_ngoai_ha_giu_nguyen(hass, 
     await hass.services.async_call("media_player", "play_media", {
         "entity_id": LOA, "media_content_id": "http://vov.example/live.mp3", "media_content_type": "music"}, blocking=True)
     assert dmr.called("SetAVTransportURI")[-1]["CurrentURI"] == "http://vov.example/live.mp3"                    # URL ngoài HA giữ nguyên
+
+
+async def test_action_stop_nhieu_loa_cung_phien_chi_dung_phien_mot_lan(hass, r1, dmr):
+    """``media_player.media_stop`` nhắm nhiều loa: HA chạy song song Stop từng loa — cùng phiên thì chỉ ``stop_session`` một lần."""
+    async def cham(call):
+        await asyncio.sleep(0.05)
+    await _them(hass, r1)
+    goi = await _phien_youtube_gia(hass, cham)
+    yt = ("yt1", "s1")
+    await asyncio.gather(r1_mp.async_dung_phien_youtube(hass, yt), r1_mp.async_dung_phien_youtube(hass, yt))
+    assert goi == [{"entry_id": "yt1", "session_id": "s1"}]
+    await r1_mp.async_dung_phien_youtube(hass, yt)                 # xong rồi thì lần Stop sau lại gọi bình thường
+    assert len(goi) == 2

@@ -4,6 +4,8 @@
 
 import array
 import asyncio
+import base64
+import hashlib
 import struct
 import time
 
@@ -11,7 +13,7 @@ import pytest
 
 from custom_components.r1_speaker import airplay as A
 
-from .fake_raop import FakeRaop
+from .fake_raop import FakeRaop, giai_alac
 
 GIAY = A.SAMPLE_RATE * A.BYTE_MAU       # byte PCM mỗi giây
 
@@ -70,6 +72,19 @@ def test_goi_dong_bo_20_byte():
     assert A.goi_dong_bo(1, 0, 0.0, False)[0] == 0x80
 
 
+def test_khoa_cong_khai_la_khoa_airport():
+    """Khoá thật (không phải khoá loa giả): RSA 2048 bit, e = 65537; đã đối chiếu với khoá riêng của Shairport và với hai loa thật."""
+    n = int.from_bytes(base64.b64decode(A._AIRPORT_N), "big")
+    assert n.bit_length() == 2048
+    assert hashlib.sha256(n.to_bytes(256, "big")).hexdigest() == "bcab8f192eb454017f0cad661cb3da4b58ead76d09737eb8ad9dcd9a565791d0"
+
+
+def test_khung_alac_khong_nen_giu_nguyen_mau():
+    be = bytes(range(256)) * 5 + bytes(128)
+    k = A.khung_alac(be)
+    assert len(be) == A.BYTE_MOI_GOI and len(k) == 1412 and giai_alac(k) == be
+
+
 def test_timing_tra_loi_dung_tham_chieu():
     yc = struct.pack(">BBH4x", 0x80, 0xD2, 7) + b"\x00" * 16 + b"ABCDEFGH"
     tl = A.tra_loi_timing(yc, 5.0)
@@ -86,14 +101,14 @@ def test_doc_yeu_cau_gui_lai():
 
 # ── bắt tay ──────────────────────────────────────────────────────────────────
 
-async def test_bat_tay_dung_thu_tu_va_sdp_pcm_khong_ma_hoa(loa):
+async def test_bat_tay_dung_thu_tu_va_sdp_alac_co_ma_hoa(loa):
     kq = await phien(loa, nguon(pcm_hang(5, 4))).chay()
     assert kq == "finished"
     assert loa.phuong_thuc() == ["OPTIONS", "ANNOUNCE", "SETUP", "RECORD", "TEARDOWN"]
     ann = next(r for r in loa.yeu_cau if r[1] == "ANNOUNCE")
     sdp = ann[4].decode()
-    assert "a=rtpmap:96 L16/44100/2" in sdp and "m=audio 0 RTP/AVP 96" in sdp
-    assert "aeskey" not in sdp and "aesiv" not in sdp and "fpaeskey" not in sdp
+    assert "a=rtpmap:96 AppleLossless" in sdp and "a=fmtp:96 352 0 16 40 10 14 2 255 0 0 44100" in sdp and "m=audio 0 RTP/AVP 96" in sdp
+    assert "a=rsaaeskey:" in sdp and "a=aesiv:" in sdp               # thiếu là loa thật trả 400
     assert ann[3]["content-type"] == "application/sdp" and int(ann[3]["content-length"]) == len(ann[4])
     setup = next(r for r in loa.yeu_cau if r[1] == "SETUP")
     assert "mode=record" in setup[3]["transport"] and "control_port=" in setup[3]["transport"] and "timing_port=" in setup[3]["transport"]
@@ -155,7 +170,7 @@ async def test_gui_lai_goi_khi_loa_yeu_cau(loa):
     await asyncio.sleep(0.2)
     lai = [d for _, d, _ in loa.ctrl if d[1] == 0xD6]
     assert len(lai) == 2 and ph.thong_ke["goi_gui_lai"] == 2
-    goc = {struct.unpack(">H", d[2:4])[0]: d for _, d, _ in loa.audio}
+    goc = {struct.unpack(">H", d[2:4])[0]: d for d in loa.audio_tho}  # gửi lại đúng gói đã mã hoá
     assert lai[0][4:] == goc[seq0 + 1] and lai[1][4:] == goc[seq0 + 2]
     loa.gui_yeu_cau_gui_lai(60000, 3)                                # gói không có trong bộ đệm: bỏ qua, không lỗi
     await asyncio.sleep(0.05)

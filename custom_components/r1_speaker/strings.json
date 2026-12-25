@@ -96,7 +96,7 @@
         "name": "Bluetooth"
       },
       "tin_nguoc_nhac": {
-        "name": "Announcements on the opposite path to the music"
+        "name": "Announcements mixed into the music"
       },
       "ha_nhac_xuong": {
         "name": "Duck music while speaking"
@@ -297,9 +297,9 @@
           "phim_nguon": "Key source: adb (getevent over ADB, no new APK needed), apk (APK 1.3 accessibility service) or tat (off)",
           "duong_phat": "How music and announcements reach the speaker: dlna (default, as before) · dlna_truoc (DLNA, falls back to AirPlay) · airplay_truoc (AirPlay, falls back to DLNA) · airplay. AirPlay is sent by this integration itself and needs ffmpeg on the HA host; seek restarts playback from that position",
           "airplay_port": "The speaker's AirPlay (RAOP) port, default 5012; change it if AirPlay cannot connect after the speaker restarted",
-          "tts_song_song_airplay": "Announcements go the OPPOSITE way to the music, music keeps playing: music on DLNA → announcement over AirPlay; music on AirPlay → announcement over DLNA; falls back to the normal path (pause music, speak, resume) on any error (default OFF — not yet measured on a real speaker whether it can mix DLNA + RAOP; enable only after the measurement in docs/PHAT-RA-LOA.md)",
-          "ha_nhac_xuong": "Duck background music while a parallel announcement plays (only applies when parallel AirPlay announcements are on; music drops by ha_nhac_nac steps, then returns to the exact previous level, even if the announcement errors)",
-          "ha_nhac_nac": "Ducking steps (speaker 0–15 scale)",
+          "tts_song_song_airplay": "Play announcements at the same time as the music: when the music is on AirPlay, Home Assistant mixes the announcement into it and the music never stops. Music on DLNA cannot be mixed (the speaker fetches it itself): it is paused, then resumed after the announcement. Set the playback path to AirPlay first to use this (default OFF)",
+          "ha_nhac_xuong": "Duck the music while a mixed announcement plays (only applies when announcements are mixed into AirPlay music; only the music gets quieter, not the announcement)",
+          "ha_nhac_nac": "Ducking steps (3 dB each)",
           "khoi_dong_lai_bat": "Restart the speaker on a schedule (OFF by default; preventive)",
           "khoi_dong_lai_gio": "Restart time (local time)",
           "khoi_dong_lai_ngay": "Days of the week to restart",

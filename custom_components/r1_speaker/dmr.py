@@ -10,6 +10,16 @@ dùng ``async_upnp_client`` sẵn có của Home Assistant, không tự viết g
 
 Quy tắc tài nguyên: ổ cắm SSDP đóng ngay sau lượt tìm; thiết bị UPnP chỉ nối khi cần và bỏ khi lỗi (lần sau tìm lại, vì cổng đổi
 sau khi loa khởi động lại); không giữ kết nối nền, không đăng ký sự kiện (tiến độ do người gọi hỏi lại có chu kỳ, chỉ khi đang phát).
+
+Renderer kẹt sau khi Home Assistant khởi động lại mềm (người dùng 25/12/2026: restart qua giao diện/container → «Không tìm thấy renderer DLNA», mọi
+đường tìm đều «không thấy», 1–2 giờ sau mới tự hết, khởi động lại loa thì hết ngay; 1–2 giờ khớp hạn giữ kết nối TCP mặc định 2 giờ của Linux, tức
+renderer trên loa còn ôm kết nối của tiến trình HA cũ). Ba lớp chống:
+
+* SOAP gửi ``Connection: close``: HA không bao giờ để kết nối rảnh nằm ở renderer (máy chủ HTTP của Platinum ít luồng, kết nối treo giữ luồng).
+* Nhớ địa chỉ mô tả qua lần khởi động lại của HA (``kho_id``): cổng renderer chỉ đổi khi LOA khởi động lại, nên sau khi HA khởi động lại có thể nối
+  thẳng, không cần SSDP.
+* Tự chữa (``dat_dlna``): lệnh của người dùng mà không tìm thấy renderer thì tắt rồi bật lại DLNA của loa qua APK (renderer dựng lại từ đầu, bỏ
+  mọi kết nối cũ — như khởi động lại loa nhưng nhẹ hơn), giãn cách ``LAM_MOI_GIAN_CACH`` giây để loa mất mạng thật không bị đảo DLNA liên tục.
 """
 
 from __future__ import annotations
@@ -17,6 +27,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from urllib.parse import urlparse
@@ -29,6 +41,7 @@ from async_upnp_client.profiles.dlna import DmrDevice, TransportState
 from async_upnp_client.utils import str_to_time
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +52,14 @@ SSDP_CHO = 1.5
 #: Chờ lệnh SOAP (giây). Loa yếu: đủ rộng để không cắt nhầm, đủ chặt để lệnh treo không giữ luồng.
 SOAP_CHO = 8.0
 AVT = "urn:schemas-upnp-org:service:AVTransport:1"
+#: Tự chữa: tắt DLNA của loa, chờ ngần này giây (renderer đóng hẳn) rồi bật lại.
+LAM_MOI_TAT_CHO = 2.0
+#: Tự chữa: chờ renderer lên lại tối đa ngần này giây sau khi bật lại DLNA.
+LAM_MOI_CHO_LEN = 15.0
+#: Hai lần tự chữa cách nhau ít nhất ngần này giây.
+LAM_MOI_GIAN_CACH = 120.0
+#: Lệnh của người dùng (phát, tạm dừng...) khi DLNA đã bật sẵn: tìm renderer ngần này giây, không thấy thì tự chữa luôn (đợi lâu hơn cũng vô ích).
+CHO_TRUOC_KHI_CHUA = 3.0
 
 _CHAY = {TransportState.PLAYING.value: "playing", TransportState.TRANSITIONING.value: "buffering",
          TransportState.PAUSED_PLAYBACK.value: "paused", TransportState.PAUSED_RECORDING.value: "paused"}
@@ -178,10 +199,17 @@ async def tim_mo_ta_multicast(host: str, *, cho: float = SSDP_CHO) -> str | None
 class R1Dmr:
     """Điều khiển renderer DLNA của một loa R1."""
 
-    def __init__(self, hass: HomeAssistant, host: str, *, cong_ssdp: int = SSDP_PORT) -> None:
+    def __init__(self, hass: HomeAssistant, host: str, *, cong_ssdp: int = SSDP_PORT,
+                 dat_dlna: Callable[[bool], Awaitable[None]] | None = None, kho_id: str | None = None) -> None:
+        """``dat_dlna(bật)``: bật/tắt DLNA của loa qua APK (để tự chữa renderer kẹt; ``None`` = không tự chữa). ``kho_id``: khoá lưu địa chỉ
+        mô tả qua lần khởi động lại của HA (``None`` = chỉ nhớ trong bộ nhớ)."""
         self._hass, self._host, self._cong = hass, host, cong_ssdp
         self._dev: DmrDevice | None = None
         self._khoa = asyncio.Lock()
+        self._dat_dlna = dat_dlna
+        self._kho: Store | None = Store(hass, 1, f"r1_speaker.dmr.{kho_id}") if kho_id else None
+        self._chua: asyncio.Future | None = None
+        self._chua_luc = -LAM_MOI_GIAN_CACH
         self.mo_ta_cuoi: str | None = None     # địa chỉ mô tả lần nối thành công gần nhất (đúng tới khi loa khởi động lại)
         self.cach_tim: str | None = None
         self.chan_doan: list[str] = []         # lần tìm gần nhất hỏng ở đâu (để báo lỗi)
@@ -223,10 +251,22 @@ class R1Dmr:
         yield "SSDP unicast", lambda: tim_mo_ta(self._host, cong=self._cong, cho=cho_ssdp)
         yield "SSDP multicast", lambda: tim_mo_ta_multicast(self._host, cho=cho_ssdp)
 
+    async def async_nap(self) -> None:
+        """Nạp địa chỉ mô tả đã lưu (gọi một lần lúc dựng tích hợp)."""
+        if self._kho is None or self.mo_ta_cuoi:
+            return
+        data = await self._kho.async_load()
+        url = str((data or {}).get("mo_ta") or "")
+        if urlparse(url).hostname == self._host:              # đổi địa chỉ loa thì bỏ địa chỉ cũ
+            self.mo_ta_cuoi = url
+
     async def _dung(self, mo_ta: str) -> DmrDevice | None:
         try:
             async with asyncio.timeout(SOAP_CHO):
-                requester = AiohttpSessionRequester(async_get_clientsession(self._hass), with_sleep=True, timeout=SOAP_CHO)
+                # ``Connection: close``: mỗi yêu cầu một kết nối, loa đóng ngay sau khi trả lời, không để kết nối rảnh (keep-alive) nằm ở
+                # renderer — Home Assistant khởi động lại giữa chừng thì loa không ôm kết nối mồ côi.
+                requester = AiohttpSessionRequester(async_get_clientsession(self._hass), with_sleep=True, timeout=SOAP_CHO,
+                                                    http_headers={"Connection": "close"})
                 device = await UpnpFactory(requester, non_strict=True).async_create_device(mo_ta)
             return DmrDevice(device, None)
         except (UpnpError, ClientError, TimeoutError, OSError) as exc:
@@ -247,7 +287,11 @@ class R1Dmr:
                 if dev is None:
                     da_thu.append(f"{nhan}: thấy nhưng không đọc được mô tả")
                     continue
-                self._dev, self.mo_ta_cuoi, self.cach_tim = dev, mo_ta, nhan
+                self._dev, self.cach_tim = dev, nhan
+                if mo_ta != self.mo_ta_cuoi:
+                    self.mo_ta_cuoi = mo_ta
+                    if self._kho is not None:
+                        self._kho.async_delay_save(lambda: {"mo_ta": self.mo_ta_cuoi}, 1)
                 if nhan != "địa chỉ đã nhớ":
                     _LOGGER.info("Loa %s: tìm được renderer DLNA bằng «%s»", self._host, nhan)
                 return dev
@@ -260,8 +304,52 @@ class R1Dmr:
         """Bỏ thiết bị đã nối: cổng của renderer đổi sau khi loa khởi động lại, lần sau tìm lại."""
         self._dev = None
 
-    async def _goi(self, viec):
-        dev = await self._thiet_bi()
+    async def _tu_chua(self) -> bool:
+        """Tắt rồi bật lại DLNA của loa (renderer dựng lại, bỏ kết nối cũ). True = đã làm, người gọi chờ renderer lên lại. Hai lệnh cùng
+        lúc dùng chung một lần chữa; trong ``LAM_MOI_GIAN_CACH`` giây sau lần trước thì không chữa nữa."""
+        if self._chua is not None and not self._chua.done():
+            return await asyncio.shield(self._chua)
+        if self._dat_dlna is None or time.monotonic() - self._chua_luc < LAM_MOI_GIAN_CACH:
+            return False
+        self._chua_luc = time.monotonic()
+        self._chua = asyncio.get_running_loop().create_future()
+        _LOGGER.warning("Loa %s: không tìm thấy renderer DLNA dù loa vẫn nối — tắt rồi bật lại DLNA của loa để dựng lại renderer", self._host)
+        ok = False
+        try:
+            try:
+                await self._dat_dlna(False)
+                await asyncio.sleep(LAM_MOI_TAT_CHO)
+            finally:
+                await self._dat_dlna(True)                  # tắt hỏng hay bị huỷ giữa chừng vẫn phải bật lại
+            ok = True
+        except Exception as exc:  # noqa: BLE001 - APK không nhận lệnh (HomeAssistantError...): không chữa được, báo lỗi tìm renderer như cũ
+            _LOGGER.warning("Loa %s: không tắt/bật lại được DLNA (%s)", self._host, exc)
+        finally:
+            self._chua.set_result(ok)
+        return ok
+
+    async def _cho(self, toi_da: float) -> DmrDevice:
+        try:
+            async with asyncio.timeout(toi_da):
+                while True:
+                    try:
+                        return await self._thiet_bi(cho_ssdp=1.0)
+                    except R1DmrError:
+                        await asyncio.sleep(0.5)
+        except TimeoutError:
+            raise R1DmrError(f"Renderer của loa {self._host} chưa lên sau {toi_da:.0f} giây "
+                             "(DLNA của loa chưa bật?)") from None
+
+    async def _goi(self, viec, *, tu_chua: bool = True):
+        try:
+            dev = await self._thiet_bi()
+        except R1DmrError as exc:
+            if not (tu_chua and await self._tu_chua()):
+                raise
+            try:
+                dev = await self._cho(LAM_MOI_CHO_LEN)
+            except R1DmrError:
+                raise R1DmrError(f"{exc} Đã tắt/bật lại DLNA của loa nhưng renderer vẫn không lên.") from None
         try:
             async with asyncio.timeout(SOAP_CHO + 2):
                 return await viec(dev)
@@ -269,19 +357,15 @@ class R1Dmr:
             self._bo()
             raise R1DmrError(f"Renderer của loa {self._host} lỗi: {type(exc).__name__}") from exc
 
-    async def async_san_sang(self, toi_da: float) -> None:
-        """Chờ renderer lên (loa vừa bật DLNA): thử tìm lại mỗi giây cho tới ``toi_da`` giây."""
+    async def async_san_sang(self, toi_da: float, *, tu_chua: bool = True, cho_dau: float | None = None) -> None:
+        """Chờ renderer lên (loa vừa bật DLNA): thử tìm lại mỗi giây cho tới ``cho_dau`` giây (mặc định ``toi_da``); chưa lên và ``tu_chua``
+        thì tắt/bật lại DLNA của loa một lần rồi chờ thêm ``toi_da`` giây."""
         try:
-            async with asyncio.timeout(toi_da):
-                while True:
-                    try:
-                        await self._thiet_bi(cho_ssdp=1.0)
-                        return
-                    except R1DmrError:
-                        await asyncio.sleep(0.5)
-        except TimeoutError:
-            raise R1DmrError(f"Renderer của loa {self._host} chưa lên sau {toi_da:.0f} giây "
-                             "(DLNA của loa chưa bật?)") from None
+            await self._cho(toi_da if cho_dau is None else cho_dau)
+        except R1DmrError:
+            if not (tu_chua and await self._tu_chua()):
+                raise
+            await self._cho(toi_da)
 
     async def async_phat(self, url: str, tieu_de: str) -> None:
         async def viec(dev: DmrDevice) -> None:
@@ -296,8 +380,9 @@ class R1Dmr:
     async def async_tam_dung(self) -> None:
         await self._goi(lambda dev: dev.async_pause())
 
-    async def async_dung(self) -> None:
-        await self._goi(lambda dev: dev.async_stop())
+    async def async_dung(self, *, tu_chua: bool = True) -> None:
+        """``tu_chua=False``: dừng để dọn đường (không phải người dùng bấm Dừng) — không thấy renderer thì thôi, không tắt/bật lại DLNA."""
+        await self._goi(lambda dev: dev.async_stop(), tu_chua=tu_chua)
 
     async def async_tua(self, giay: float) -> None:
         async def viec(dev: DmrDevice) -> None:
@@ -330,4 +415,5 @@ class R1Dmr:
                 pos, duration = _giay(vi_tri.get("RelTime")), _giay(vi_tri.get("TrackDuration"))
                 uri = str(vi_tri.get("TrackURI") or "") or None
             return TrangThaiDmr(state=state, loi=loi, position=pos, duration=duration, uri=uri)
-        return await self._goi(viec)
+        # Hỏi trạng thái (cả vòng nền) không tự chữa: chỉ lệnh của người dùng mới được tắt/bật DLNA của loa.
+        return await self._goi(viec, tu_chua=False)

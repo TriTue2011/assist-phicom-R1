@@ -200,14 +200,25 @@ async def _dung_nhac(ctx: PhimCtx) -> None:
     await ctx.goi("media_player", "media_stop", entity_id=await _loa(ctx))
 
 
+async def _chuyen_bai(ctx: PhimCtx, buoc: int) -> None:
+    """Gọi thẳng thực thể loa (không qua ``media_player.media_next_track``): HA từ chối dịch vụ đó khi loa chưa khai NEXT_TRACK (chỉ khai lúc
+    có phiên TriTue YouTube), còn ở đây báo lỗi rõ «không có phiên» thay vì «không ủng hộ hành động»."""
+    from .media_player import HOA_LOA                     # muộn: media_player nạp nhiều, phim được nạp sớm hơn
+    ent = await _loa(ctx)
+    loa = ctx.hass.data.get(DOMAIN, {}).get(HOA_LOA, {}).get(ent)
+    if loa is None:
+        raise RuntimeError(f"{ent} chưa nạp xong")
+    await loa.async_chuyen_bai(buoc)
+
+
 @hanh_dong("bai_ke", vi="Bài kế tiếp", en="Next track")
 async def _bai_ke(ctx: PhimCtx) -> None:
-    await ctx.goi("media_player", "media_next_track", entity_id=await _loa(ctx))
+    await _chuyen_bai(ctx, 1)
 
 
 @hanh_dong("bai_truoc", vi="Bài trước", en="Previous track")
 async def _bai_truoc(ctx: PhimCtx) -> None:
-    await ctx.goi("media_player", "media_previous_track", entity_id=await _loa(ctx))
+    await _chuyen_bai(ctx, -1)
 
 
 @hanh_dong("tang_am_luong", vi="Tăng âm lượng", en="Volume up")

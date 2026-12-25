@@ -270,20 +270,19 @@ def duong_phat(entry: ConfigEntry) -> str:
 
 
 def tts_song_song_airplay(entry: ConfigEntry) -> bool:
-    """NV287: tin báo đi AirPlay song song trong khi nhạc ở DLNA. Mặc định TẮT
-    (chưa đo trên loa thật xem loa có trộn được hai luồng hay không)."""
+    """Tin báo trộn vào nhạc AirPlay đang phát, nhạc không dừng (nhạc DLNA: tạm dừng rồi phát lại). Mặc định TẮT."""
     return conf(entry, CONF_TTS_SONG_SONG, DEFAULT_TTS_SONG_SONG) is True
 
 
 def ha_nhac_xuong(entry: ConfigEntry) -> bool:
-    """NV287: hạ nhạc nền trong lúc tin song song phát. Mặc định TẮT; chỉ có
+    """Hạ nhạc nền trong lúc tin trộn với nhạc. Mặc định TẮT; chỉ có
     tác dụng khi ``tts_song_song_airplay`` bật (tin đi đường thường thì nhạc đã
     tạm dừng, hạ âm lượng không còn ý nghĩa)."""
     return conf(entry, CONF_HA_NHAC_XUONG, DEFAULT_HA_NHAC_XUONG) is True
 
 
 def ha_nhac_nac(entry: ConfigEntry) -> int:
-    """NV287: số nấc hạ khi ducking (thang 0–15 của loa). Giá trị lạ rơi về mặc định."""
+    """Số nấc hạ nhạc nền (mỗi nấc 3 dB). Giá trị lạ rơi về mặc định."""
     try:
         v = int(conf(entry, CONF_HA_NHAC_NAC, DEFAULT_HA_NHAC_NAC))
     except (TypeError, ValueError):

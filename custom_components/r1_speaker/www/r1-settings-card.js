@@ -7,7 +7,7 @@
  *               chức năng: mỗi chức năng có bật/tắt + hai vùng (đáy, viền), mỗi vùng một hiệu ứng với bộ thông số
  *               RIÊNG của hiệu ứng đó (form dựng từ danh mục ``danh_muc`` do HA gửi);
  *   Kết nối   — host, cổng, ha_url, khoá bộ đàm (chỉ «đã có / chưa có», KHÔNG hiện giá trị khoá);
- *   Phát & khởi động lại (NV302) — đường phát nhạc/tin, tin báo đi đường ngược với nhạc, hạ nhạc nền; lịch khởi động lại
+ *   Phát & khởi động lại (NV302) — đường phát nhạc/tin, tin báo phát cùng lúc với nhạc, hạ nhạc nền; lịch khởi động lại
  *               (bật/tắt, giờ, từng thứ trong tuần), tự khởi động lại khi loa treo, nút «Khởi động lại ngay», lần cuối + lý do.
  *               MỖI cài đặt là MỘT thực thể chuẩn (switch / select / number / time) của tích hợp, lưu vào tuỳ chọn của mục
  *               (cùng nguồn với hộp tuỳ chọn HA): thẻ chỉ đọc/ghi qua thực thể, KHÔNG có nơi lưu thứ hai.
@@ -87,7 +87,7 @@
       path_note: "Nhạc và tin báo ra loa bằng đường nào. AirPlay do tích hợp tự gửi, cần ffmpeg trên máy chạy HA.",
       paths: { dlna: "Chỉ DLNA (mặc định)", dlna_truoc: "DLNA trước, hỏng thì AirPlay", airplay_truoc: "AirPlay trước, hỏng thì DLNA", airplay: "Chỉ AirPlay" },
       port: "Cổng AirPlay", port_note: "Cổng AirPlay (RAOP) của loa, mặc định 5012; đổi nếu AirPlay không nối được sau khi loa khởi động lại.",
-      parallel: "Tin báo đi đường ngược với nhạc",
+      parallel: "Tin báo phát cùng lúc với nhạc",
       parallel_note: "Chưa đo trên loa thật: chỉ bật khi muốn thử. Nhạc AirPlay thì tin báo qua DLNA, nhạc DLNA thì tin báo qua AirPlay, nhạc không dừng; lỗi thì về đường thường.",
       duck_title: "Nâng cao: hạ nhạc nền", duck: "Hạ nhạc nền khi loa nói", duck_nac: "Số nấc hạ",
       duck_note: "Chưa đo trên loa thật. Chỉ có tác dụng khi tin báo song song bật; nhạc nhỏ đi rồi trả đúng mức cũ.",
@@ -167,7 +167,7 @@
       path_note: "Which path music and announcements take to the speaker. AirPlay is sent by this integration and needs ffmpeg on the HA host.",
       paths: { dlna: "DLNA only (default)", dlna_truoc: "DLNA first, AirPlay if it fails", airplay_truoc: "AirPlay first, DLNA if it fails", airplay: "AirPlay only" },
       port: "AirPlay port", port_note: "The speaker's AirPlay (RAOP) port, default 5012; change it if AirPlay cannot connect after the speaker restarted.",
-      parallel: "Announcements on the opposite path to the music",
+      parallel: "Announcements mixed into the music",
       parallel_note: "Not measured on a real speaker: enable only to experiment. Music on AirPlay → announcement over DLNA, music on DLNA → announcement over AirPlay; the music keeps playing; on error it falls back to the normal path.",
       duck_title: "Advanced: duck background music", duck: "Duck music while speaking", duck_nac: "Ducking steps",
       duck_note: "Not measured on a real speaker. Only applies when parallel announcements are on; music drops, then returns to the exact previous level.",
