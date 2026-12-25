@@ -37,11 +37,14 @@ class Nguon:
         self.goi: list[tuple[str, float]] = []
         self.so_goi = {}
         self.hong: set[str] = set()
+        self.dai: dict[str, float] = {}
+        self.cho: dict[float, float] = {}                         # vị trí bắt đầu → giây chờ giải mã
 
     def __call__(self, url, bat_dau=0.0, ffmpeg=None):
         self.goi.append((url, bat_dau))
 
         async def gen():
+            await asyncio.sleep(self.cho.get(bat_dau, 0))
             if url in self.hong:
                 raise ap_mod.LoiAirPlay("ffmpeg thoát mã 1 (giả)")
             yield pcm(self.so_goi.get(url, 400))
@@ -72,7 +75,9 @@ async def raop():
 @pytest.fixture
 def nguon():
     n = Nguon()
-    with mock.patch.object(r1_mp, "tao_nguon", new=n):
+    async def do(url):
+        return n.dai.get(url)
+    with mock.patch.object(r1_mp, "tao_nguon", new=n), mock.patch.object(r1_mp, "do_thoi_luong", new=do), mock.patch.object(r1_mp, "DO_DAI_SAU_S", 0.2):
         yield n
 
 
@@ -321,6 +326,79 @@ async def test_tua_tren_airplay_phat_lai_tu_vi_tri_do(hass, r1, dmr, raop, nguon
     assert nguon.goi == [(URL, 0.0), (URL, 42.5)]
     st = hass.states.get(LOA)
     assert st.state == "playing" and 42.5 <= st.attributes["media_position"] < 44
+    assert raop.phuong_thuc().count("RECORD") == 1 and "TEARDOWN" not in raop.phuong_thuc()      # vẫn phiên cũ, loa không phải nối lại
+    await dich_vu(hass, "media_stop")
+
+
+async def tua(hass, giay):
+    await hass.services.async_call("media_player", "media_seek", {"entity_id": LOA, "seek_position": giay}, blocking=True)
+
+
+async def test_thoi_luong_airplay_hien_ra_giu_khi_tua_va_xoa_o_bai_khong_biet(hass, r1, dmr, raop, nguon):
+    r1.state["airplay_open"] = True
+    nguon.dai[URL] = 215.4
+    await them(hass, r1, raop, "airplay")
+    await phat(hass)
+    assert "media_duration" not in thuoc_tinh(hass)                   # đo ngầm: phát trước, thanh tua hiện sau
+    await asyncio.sleep(0.4)
+    assert thuoc_tinh(hass)["media_duration"] == 215 and hass.states.get(LOA).state == "playing"
+    await tua(hass, 100)
+    assert thuoc_tinh(hass)["media_duration"] == 215
+    await tua(hass, 999)                                              # quá cuối bài: kéo về ngay trước cuối
+    assert nguon.goi[-1] == (URL, pytest.approx(214.4))
+    await phat(hass, URL2)                                            # đài trực tiếp: không có thời lượng, không giữ của bài cũ
+    await asyncio.sleep(0.4)
+    assert "media_duration" not in thuoc_tinh(hass)
+    await dich_vu(hass, "media_stop")
+
+
+async def test_tua_hong_thi_bao_loi_va_nhac_van_phat(hass, r1, dmr, raop, nguon):
+    r1.state["airplay_open"] = True
+    await them(hass, r1, raop, "airplay")
+    await phat(hass)
+    nguon.hong.add(URL)
+    with pytest.raises(HomeAssistantError, match="không tua được"):
+        await tua(hass, 60)
+    n = len(raop.audio)
+    await asyncio.sleep(0.2)
+    assert len(raop.audio) > n and hass.states.get(LOA).state == "playing" and thuoc_tinh(hass)["media_position"] < 5
+    await dich_vu(hass, "media_stop")
+
+
+async def test_tua_lien_tiep_lenh_sau_thang_du_lenh_truoc_giai_ma_cham(hass, r1, dmr, raop, nguon):
+    r1.state["airplay_open"] = True
+    nguon.cho[50.0] = 0.4
+    await them(hass, r1, raop, "airplay")
+    await phat(hass)
+    cu = asyncio.create_task(tua(hass, 50))
+    await asyncio.sleep(0.1)
+    await tua(hass, 90)
+    await cu
+    assert 90 <= thuoc_tinh(hass)["media_position"] < 92
+    await dich_vu(hass, "media_stop")
+
+
+async def test_dung_trong_luc_tua_dang_giai_ma_thi_khong_phat_lai(hass, r1, dmr, raop, nguon):
+    r1.state["airplay_open"] = True
+    nguon.cho[50.0] = 0.3
+    await them(hass, r1, raop, "airplay")
+    await phat(hass)
+    t = asyncio.create_task(tua(hass, 50))
+    await asyncio.sleep(0.1)
+    await dich_vu(hass, "media_stop")
+    await t
+    assert hass.states.get(LOA).state == "idle" and raop.phuong_thuc().count("RECORD") == 1
+
+
+async def test_tua_khi_dang_tam_dung_van_tam_dung(hass, r1, dmr, raop, nguon):
+    r1.state["airplay_open"] = True
+    await them(hass, r1, raop, "airplay")
+    await phat(hass)
+    await dich_vu(hass, "media_pause")
+    await tua(hass, 70)
+    assert hass.states.get(LOA).state == "paused" and thuoc_tinh(hass)["media_position"] == 70
+    await dich_vu(hass, "media_play")
+    assert hass.states.get(LOA).state == "playing" and 70 <= thuoc_tinh(hass)["media_position"] < 71
     await dich_vu(hass, "media_stop")
 
 

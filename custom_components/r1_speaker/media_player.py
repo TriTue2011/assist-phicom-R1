@@ -16,7 +16,7 @@ chọn ``dlna`` (mặc định, như trước) / ``dlna_truoc`` / ``airplay_truo
 đường bị bỏ luôn được DỪNG trước để loa không bao giờ phát hai nơi. «Hỏng» chỉ tính theo tín hiệu chắc chắn: DLNA = lệnh SOAP bị từ chối hoặc
 renderer báo ``ERROR_OCCURRED``; AirPlay = chưa có gói tiếng đầu sau ``AIRPLAY_BAT_DAU_TOI_DA`` giây hoặc bộ gửi báo lỗi. Một luồng chỉ chậm KHÔNG
 bị coi là hỏng. Khi AirPlay đang phát, mọi kết quả hỏi DLNA bị bỏ qua tại MỘT cổng (``_doc``) nên không ghi đè trạng thái. AirPlay do ``airplay.py``
-gửi thẳng (RAOP/PCM), giải mã bằng ffmpeg của máy chạy HA; không biết thời lượng bài; tua = phát lại từ vị trí đó.
+gửi thẳng (RAOP/PCM), giải mã bằng ffmpeg của máy chạy HA; thời lượng đo NGẦM sau khi nhạc đã phát (chưa biết / đài trực tiếp: trống); tua = đổi nguồn ngay trong phiên.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ from .settings import am_luong_media, am_luong_tin, airplay_port, ha_url, duong_
 from .dmr import CHO_TRUOC_KHI_CHUA, R1Dmr, R1DmrError, TrangThaiDmr, UocViTri
 from .coordinator import R1ConfigEntry, R1Coordinator
 from .client import R1Error
-from .airplay import LoiAirPlay, LoiKhongNoi, NguonChung, PhienAirPlay, TinChen, tao_nguon
+from .airplay import LoiAirPlay, LoiKhongNoi, NguonChung, NguonSan, PhienAirPlay, TinChen, do_thoi_luong, tao_nguon
 from .entity import R1Entity
 from .music import CONTROL_COMMANDS, PLAYLIST_COMMANDS, SEARCH_SOURCES, R1Music
 
@@ -73,6 +73,8 @@ SUGGESTED_OBJECT_ID = "r1_loa"
 # được (sai kẹt ~0,3 giây); chu kỳ lẻ làm pha đổi dần nên ước chính xác dần.
 CHAM_NHAC = 2.9
 CHAM_TIN = 1.0
+#: Phát qua AirPlay ổn định ngần này giây rồi mới đo thời lượng bài (nền), để việc đo không chen vào lúc loa đang khởi động luồng.
+DO_DAI_SAU_S = 5.0
 #: Tin trộn vào nhạc AirPlay: mỗi nấc ``ha_nhac_nac`` hạ nhạc ngần này dB (5 nấc mặc định = 15 dB). Hạ bằng hệ số PCM của riêng nhạc, không đụng
 #: âm lượng loa (âm lượng loa sẽ làm nhỏ luôn cả tin vì tin và nhạc chung một luồng).
 DB_MOI_NAC = 3.0
@@ -255,7 +257,11 @@ class R1Player(R1Entity, MediaPlayerEntity):
         self._ap: PhienAirPlay | None = None  # phiên AirPlay hiện tại (chưa chắc đã bắt đầu phát)
         self._ap_tac: asyncio.Task | None = None
         self._ap_goc = 0.0                   # giây của bài mà phiên AirPlay hiện tại bắt đầu (sau khi tua)
-        self._ap_url: str | None = None      # địa chỉ đã giải ra, để tua = phát lại từ vị trí đó
+        self._ap_url: str | None = None      # địa chỉ đã giải ra, để tua = giải mã lại từ vị trí đó
+        self._ap_dai: float | None = None    # thời lượng bài (giây) đang phát qua AirPlay; None = chưa biết / đài trực tiếp
+        self._ap_do: asyncio.Task | None = None  # đang đo thời lượng trong nền
+        self._ap_nhom: NguonChung | None = None  # nhóm đang phát cùng (để tua cả nhóm)
+        self._ap_tua = 0                     # số thứ tự lệnh tua: lệnh mới hơn thay lệnh còn đang giải mã
         self._yt: tuple[str, str] | None = None  # (entry_id, session_id) phiên TriTue YouTube đang phát ra loa này: có thì hiện Bài kế/Bài trước
 
     @property
@@ -618,7 +624,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
         if self._la_airplay:
             if self._ap_url is None:
                 raise HomeAssistantError("AirPlay: không biết nguồn đang phát để tua")
-            await self._phat_airplay(self._ap_url, self._uri or self._ap_url, self._tieu_de or "Home Assistant", bat_dau=max(0.0, float(position)))
+            await self._tua_airplay(max(0.0, float(position)))
             return
         await self._lenh(lambda: self._dmr.async_tua(position), {"playing", "buffering", "paused"})
 
@@ -826,7 +832,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
                 if len(thu_tu) == 1:
                     raise
                 loi.append(f"{self._TEN_DUONG[duong]}: {exc}")
-                _LOGGER.warning("%s: phát qua %s hỏng (%s)%s", self.entity_id, self._TEN_DUONG[duong], exc,
+                _LOGGER.error("%s: phát qua %s hỏng (%s)%s", self.entity_id, self._TEN_DUONG[duong], exc,
                                 "" if duong == thu_tu[-1] else " — thử đường còn lại")
                 await self._don_duong(duong)
         raise HomeAssistantError("Cả hai đường phát đều hỏng — " + "; ".join(loi))
@@ -868,6 +874,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
             await self.coordinator.async_command(
                 lambda: self.coordinator.client.set_airplay_open(True), airplay_open=True)
         self._ly_do, self._uri, self._tieu_de = "interrupted", media_id, tieu_de
+        self._ap_nhom, self._ap_dai = nhom, None
         loi: LoiAirPlay | None = None
         for lan in range(6 if vua_bat else 1):              # loa vừa bật AirPlay: cổng RAOP lên chậm, thử lại tới ~2,5 giây
             if lan:
@@ -897,6 +904,8 @@ class R1Player(R1Entity, MediaPlayerEntity):
         finally:
             bd.cancel()
         if ap.da_bat_dau.is_set():
+            if self._ap is ap and not self._nhanh:          # tin báo thì không cần thanh tua
+                self._ap_do = entry.async_create_background_task(self.hass, self._do_dai_nen(ap, url), f"{self.entity_id} thoi luong")
             return None
         self._ap = self._ap_tac = None
         if tac in xong:
@@ -904,6 +913,68 @@ class R1Player(R1Entity, MediaPlayerEntity):
         tac.cancel()
         await asyncio.wait({tac})
         return LoiAirPlay(f"AirPlay chưa phát được sau {AIRPLAY_BAT_DAU_TOI_DA:.0f} giây")
+
+    async def _do_dai_nen(self, ap: PhienAirPlay, url: str) -> None:
+        """Đo thời lượng trong nền rồi mới cho hiện thanh tua; không đo được thì để trống. Hỏng kiểu gì cũng không đụng tới nhạc đang phát."""
+        await asyncio.sleep(DO_DAI_SAU_S)
+        if self._ap is not ap:
+            return
+        giay = await do_thoi_luong(url)
+        if giay is not None and self._ap is ap and self._duong == "airplay":      # đã đổi bài / dừng trong lúc đo thì bỏ
+            self._ap_dai = giay
+            self._tt = replace(self._tt, duration=giay)
+            self.async_write_ha_state()
+
+    async def _tua_airplay(self, giay: float) -> None:
+        """Tua trong phiên đang mở: giải mã sẵn từ vị trí mới (nhạc cũ vẫn phát) rồi đổi nguồn, loa không phải nối lại. Loa thuộc nhóm đang phát thì
+        tua CẢ NHÓM (tua riêng một loa là lệch nhóm). Giải mã hỏng thì báo lỗi, nhạc đang phát giữ nguyên."""
+        if self._ap_dai:
+            giay = min(giay, max(0.0, self._ap_dai - 1.0))  # kéo hết thanh: vẫn còn tiếng để phát rồi hết bài bình thường
+        url = self._ap_url
+        if self._ap is None or self._ap.trang_thai not in ("phat", "tam_dung"):      # phiên còn đang mở: mở lại từ vị trí mới
+            await self._phat_airplay(url, self._uri or url, self._tieu_de or "Home Assistant", bat_dau=giay)
+            return
+        cung = [self]
+        if self._ap_nhom is not None:
+            cung += [p for p in self.hass.data[DOMAIN][HOA_LOA].values()
+                     if p is not self and p._ap_nhom is self._ap_nhom and p._ap is not None and p._ap.trang_thai in ("phat", "tam_dung")]
+        nhom = NguonChung(url, [p.entity_id for p in cung], tu_giay=giay) if len(cung) > 1 else None
+        luot = []
+        for p in cung:
+            p._ap_tua += 1
+            luot.append((p, p._ap, p._ap_tua))
+        if nhom is not None:
+            nhom.bat_dau()
+        kq = await asyncio.gather(*(
+            NguonSan.mo(tao_nguon(url, giay) if nhom is None else nhom.nguon(p.entity_id), AIRPLAY_BAT_DAU_TOI_DA) for p in cung), return_exceptions=True)
+        loi = next((k for k in kq if isinstance(k, BaseException)), None)
+        doi, bo = [], []
+        for (p, ap, so), san in zip(luot, kq):
+            if isinstance(san, BaseException):
+                continue
+            # Trong lúc giải mã người dùng có thể đã dừng, đổi bài hoặc tua tiếp: bỏ lượt này.
+            (doi if loi is None and p._ap is ap and p._ap_tua == so else bo).append((p, ap, san))
+        for p, _, san in bo:
+            await san.aclose()
+        if loi is not None:
+            if nhom is not None:
+                for p in cung:
+                    nhom.bo(p.entity_id)
+            if isinstance(loi, (LoiAirPlay, OSError)):
+                raise HomeAssistantError(f"AirPlay: không tua được: {loi}") from loi
+            raise loi
+        kq = await asyncio.gather(*(p._doi_nguon_ap(ap, san, giay, nhom) for p, ap, san in doi), return_exceptions=True)
+        for k in kq:
+            if isinstance(k, (LoiAirPlay, OSError, TimeoutError, asyncio.IncompleteReadError)):
+                raise HomeAssistantError(f"AirPlay: không tua được: {k}") from k
+            if isinstance(k, BaseException):
+                raise k
+
+    async def _doi_nguon_ap(self, ap: PhienAirPlay, san: NguonSan, giay: float, nhom: NguonChung | None) -> None:
+        self._ap_goc, self._ap_nhom = giay, nhom
+        await ap.doi_nguon(san)
+        if self._ap is ap:
+            self._ghi_ap("paused" if ap.trang_thai == "tam_dung" else "playing")
 
     async def _chay_ap(self, ap: PhienAirPlay) -> LoiAirPlay | None:
         """Chạy phiên tới hết. Trả lỗi nếu hỏng (bên mở phiên đọc kết quả khi chưa bắt đầu phát). Bị huỷ thì KHÔNG đụng trạng thái: bên huỷ lo."""
@@ -919,7 +990,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
             return loi
         self._ap = self._ap_tac = None                      # đã phát rồi mới hết/hỏng: tự kết thúc
         if loi is not None:
-            _LOGGER.warning("%s: AirPlay dừng giữa chừng: %s", self.entity_id, loi)
+            _LOGGER.error("%s: AirPlay dừng giữa chừng: %s", self.entity_id, loi)
         # NV287: phiên AirPlay này là tin báo trong lúc giữ nhạc thì hết cũng là
         # «dang_giu», không phải «finished» (xem _ap_dung).
         self._ly_do = "error" if loi is not None else (IDLE_DANG_GIU if self._dang_giu_nhac() else "finished")
@@ -945,7 +1016,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
         self._duong = "airplay"
         self._ly_do = None
         self._uoc.reset()
-        self._tt = TrangThaiDmr(state=state, position=self._ap_goc + (ap.vi_tri if ap else 0.0), duration=None, uri=self._ap_url)
+        self._tt = TrangThaiDmr(state=state, position=self._ap_goc + (ap.vi_tri if ap else 0.0), duration=self._ap_dai, uri=self._ap_url)
         self._tt_utc, self._ghi_luc = dt_util.utcnow(), time.monotonic()
         self._dung_cham()
         self.async_write_ha_state()
@@ -960,6 +1031,9 @@ class R1Player(R1Entity, MediaPlayerEntity):
         """Dừng phiên AirPlay đang có (nếu có; tin đang trộn trong nó cũng im) mà KHÔNG ghi trạng thái: bên gọi quyết định trạng thái kế tiếp."""
         tac = self._ap_tac
         self._ap = self._ap_tac = None
+        if self._ap_do is not None:
+            self._ap_do.cancel()
+            self._ap_do = None
         if tac is not None and not tac.done():
             tac.cancel()
             await asyncio.wait({tac})

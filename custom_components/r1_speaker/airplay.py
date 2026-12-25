@@ -290,6 +290,39 @@ class _Giao(asyncio.DatagramProtocol):
             self.khi_nhan(data, addr)
 
 
+class NguonSan:
+    """Nguồn PCM đã giải mã được khúc ĐẦU: đổi nguồn (tua) chỉ xảy ra khi tiếng mới đã sẵn, nguồn hỏng thì nhạc cũ không bị đụng tới."""
+
+    def __init__(self, gen: AsyncIterator[bytes], dau: bytes) -> None:
+        self._gen, self._dau = gen, dau
+
+    @classmethod
+    async def mo(cls, tai_pcm: Callable[[], AsyncIterator[bytes]], toi_da: float) -> NguonSan:
+        gen = tai_pcm()
+        try:
+            async with asyncio.timeout(toi_da):
+                async for dau in gen:
+                    if dau:
+                        return cls(gen, dau)
+            raise LoiAirPlay("nguồn không có tiếng nào ở vị trí này")
+        except BaseException as exc:
+            with contextlib.suppress(Exception):
+                await gen.aclose()
+            if isinstance(exc, TimeoutError):
+                raise LoiAirPlay(f"nguồn chưa có tiếng sau {toi_da:.0f} giây") from exc
+            raise
+
+    def __aiter__(self) -> NguonSan:
+        return self
+
+    async def __anext__(self) -> bytes:
+        dau, self._dau = self._dau, b""
+        return dau or await anext(self._gen)
+
+    async def aclose(self) -> None:
+        await self._gen.aclose()
+
+
 # ── Phiên phát ───────────────────────────────────────────────────────────────
 
 class PhienAirPlay:
@@ -335,6 +368,8 @@ class PhienAirPlay:
         self._so_goi_gui = 0
         self._so_gui_lai = 0
         self._tin: TinChen | None = None         # tin báo đang trộn vào nhạc
+        self._tac_nguon: asyncio.Task | None = None   # đang gửi nguồn hiện tại
+        self._ke: NguonSan | None = None         # nguồn sẽ thay nguồn hiện tại (tua)
         self._danh_thuc = asyncio.Event()        # tạm dừng / có tin chen: đánh thức ``_cho_phat_not``
 
     # ── trạng thái ───────────────────────────────────────────────
@@ -444,8 +479,30 @@ class PhienAirPlay:
         if self._cho_dong_bo is not None:
             await self._cho_dong_bo()           # neo thời gian SAU điểm hẹn chung, không trước: các loa cùng một mốc
         self._neo(loop.time())
-        buf = bytearray()
         nguon = self._tai_pcm()
+        try:
+            while True:
+                self._tac_nguon = tac = loop.create_task(self._phat_nguon(nguon), name="r1 airplay nguon")
+                try:
+                    await asyncio.wait({tac})
+                finally:
+                    if not tac.done():
+                        tac.cancel()
+                        await asyncio.wait({tac})
+                if self._ke is None:
+                    tac.result()
+                    return
+                if not tac.cancelled():
+                    tac.exception()                 # nguồn cũ hỏng đúng lúc bị thay: không còn ý nghĩa
+                nguon, self._ke = self._ke, None
+        finally:
+            if self._ke is not None:
+                with contextlib.suppress(Exception):
+                    await self._ke.aclose()
+
+    async def _phat_nguon(self, nguon: AsyncIterator[bytes]) -> None:
+        """Gửi trọn một nguồn rồi chờ loa phát nốt phần đệm. Bị huỷ (đổi nguồn / dừng) thì đóng nguồn."""
+        buf = bytearray()
         try:
             try:
                 async for chunk in nguon:
@@ -613,6 +670,44 @@ class PhienAirPlay:
         """Từ lúc gửi một gói tới lúc loa phát nó ra (giây)."""
         return self._do_tre_s() + DAN_DAU
 
+    async def doi_nguon(self, moi: NguonSan) -> None:
+        """Thay nguồn đang gửi bằng ``moi`` (tua) mà KHÔNG mở lại phiên; ``vi_tri`` tính lại từ 0 ở đầu nguồn mới.
+
+        Đang nghe nhạc: nguồn mới nối ngay sau gói cuối đã gửi, cùng nhịp và số thứ tự: loa phát nốt ~2 giây trong bộ đệm rồi nhảy sang chỗ mới,
+        không có quãng im. (``FLUSH`` không nhanh hơn: loa vẫn phải đệm lại chừng đó, chỉ thay nhạc bằng im lặng.) Loa chưa ra tiếng nào (vừa phát,
+        vừa tiếp tục) thì ``FLUSH`` để khỏi nghe một mẩu ở vị trí cũ. Đang tạm dừng thì vẫn tạm dừng, phát tiếp là từ chỗ mới.
+
+        Phần đổi nguồn chạy hết trước ``await`` đầu tiên: nhiều loa trong nhóm đổi trong cùng một vòng lặp thì cùng mốc."""
+        if self._tac_nguon is None or self._tac_nguon.done() or self.trang_thai not in ("phat", "tam_dung"):
+            await moi.aclose()
+            raise LoiAirPlay("phiên AirPlay không còn phát")
+        thay, self._ke = self._ke, moi
+        self._tac_nguon.cancel()
+        self._lai.clear()
+        self._lich_su.clear()                    # tạm dừng ngay sau khi tua: phát tiếp từ chỗ mới, không phát lại nhạc ở chỗ cũ
+        self._vt_goc = 0.0
+        t = asyncio.get_running_loop().time()
+        xa = self.trang_thai == "phat" and t < self._neo_t + self._do_tre_s()
+        if xa:
+            self._chay_duoc.clear()              # nguồn mới chờ tới khi FLUSH xong
+            self._neo(t)
+        else:
+            self._nghe_t0 = self._neo_t + (self._n - self._neo_n) * GOI_S + self._do_tre_s()
+        try:
+            if xa:
+                await self._gui_flush()
+        finally:
+            if xa and self.trang_thai == "phat":
+                self._chay_duoc.set()
+            if thay is not None:
+                with contextlib.suppress(Exception):
+                    await thay.aclose()
+
+    async def _gui_flush(self) -> None:
+        seq, ts = (self._seq0 + self._n) & 0xFFFF, (self._ts0 + self._n * KHUNG_MOI_GOI) & 0xFFFFFFFF
+        ma, _, _ = await self._rtsp.yeu_cau("FLUSH", self._url, {"RTP-Info": f"seq={seq};rtptime={ts}"})
+        self._kiem(ma, "FLUSH")
+
     async def tam_dung(self) -> None:
         if self.trang_thai != "phat":
             return
@@ -625,10 +720,8 @@ class PhienAirPlay:
         self._ev_tam_dung.set()
         self._danh_thuc.set()
         self._dat("tam_dung")
-        seq, ts = (self._seq0 + self._n) & 0xFFFF, (self._ts0 + self._n * KHUNG_MOI_GOI) & 0xFFFFFFFF
         self._lich_su.clear()
-        ma, _, _ = await self._rtsp.yeu_cau("FLUSH", self._url, {"RTP-Info": f"seq={seq};rtptime={ts}"})
-        self._kiem(ma, "FLUSH")
+        await self._gui_flush()
 
     async def tiep(self) -> None:
         if self.trang_thai != "tam_dung":
@@ -682,6 +775,32 @@ def lenh_ffmpeg(ffmpeg: str, url: str, bat_dau: float = 0.0) -> list[str]:
     return cmd + ["-i", url, "-vn", "-f", "s16le", "-acodec", "pcm_s16le", "-ac", "2", "-ar", str(SAMPLE_RATE), "-"]
 
 
+async def do_thoi_luong(url: str, ffprobe: str | None = None, toi_da: float = 20.0) -> float | None:
+    """Thời lượng bài (giây) do một tiến trình ``ffprobe`` RIÊNG đọc: không dính gì tới tiến trình đang giải mã để phát. ``None`` khi không biết
+    (đài trực tiếp, máy không có ffprobe, nguồn lỗi, quá giờ)."""
+    fp = ffprobe or shutil.which("ffprobe")
+    if not fp or not url.lower().startswith(("http://", "https://")):
+        return None
+    try:
+        tt = await asyncio.create_subprocess_exec(
+            fp, "-loglevel", "error", "-protocol_whitelist", GIAO_THUC_CHO_PHEP, "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", url,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    except OSError:
+        return None
+    try:
+        async with asyncio.timeout(toi_da):
+            ra, _ = await tt.communicate()
+        giay = float(ra)                                    # «N/A» / rỗng → ValueError
+        return giay if 0 < giay < float("inf") else None
+    except (TimeoutError, ValueError):
+        return None
+    finally:
+        if tt.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                tt.kill()
+            await tt.wait()
+
+
 def tao_nguon(url: str, bat_dau: float = 0.0, ffmpeg: str | None = None) -> Callable[[], AsyncIterator[bytes]]:
     """Hàm dựng nguồn cho ``PhienAirPlay``: mỗi lần gọi mở một tiến trình ffmpeg đọc ``url`` (bắt đầu từ ``bat_dau`` giây)."""
 
@@ -726,8 +845,9 @@ class NguonChung:
     cùng neo thời gian và gửi gói đầu. Loa đệm như nhau (``Audio-Latency``) nên cùng mốc gửi là cùng mốc nghe. Còn lệch: độ giật của WiFi
     từng loa (vài chục mili giây trong trường hợp xấu) — không có hiệu chỉnh theo từng loa."""
 
-    def __init__(self, url: str, khoa: list[str], nguon: Callable[[], AsyncIterator[bytes]] | None = None) -> None:
-        self._nguon = nguon or tao_nguon(url)
+    def __init__(self, url: str, khoa: list[str], nguon: Callable[[], AsyncIterator[bytes]] | None = None, *,
+                 tu_giay: float = 0.0) -> None:
+        self._nguon = nguon or tao_nguon(url, tu_giay)
         self._q: dict[str, asyncio.Queue] = {k: asyncio.Queue(HANG_DOI_NHOM) for k in khoa}
         self._cho: set[str] = set(khoa)          # loa còn trong nhóm
         self._san: set[str] = set()              # loa đã bắt tay xong

@@ -332,6 +332,109 @@ async def test_ben_nghe_trang_thai_hong_khong_pha_luong_phat(loa):
     assert await ph.chay() == "finished"
 
 
+# ── đổi nguồn (tua) trong phiên ──────────────────────────────────────────────
+
+def mau_va_seq(loa):
+    g = [d for _, d, _ in loa.audio]
+    return [struct.unpack(">h", d[12:14])[0] for d in g], [struct.unpack(">H", d[2:4])[0] for d in g]
+
+
+async def test_doi_nguon_khi_dang_nghe_thi_noi_lien_khong_flush(loa):
+    ph = phien(loa, nguon(pcm_hang(2, 500)))
+    tac_vu = asyncio.create_task(ph.chay())
+    await asyncio.wait_for(ph.da_bat_dau.wait(), 3)
+    await asyncio.sleep(0.3)
+    await ph.doi_nguon(await A.NguonSan.mo(nguon(pcm_hang(5, 30), pcm_hang(6, 30)), 2))
+    assert ph.vi_tri == 0.0                                          # tiếng mới còn nằm trong bộ đệm
+    assert await asyncio.wait_for(tac_vu, 5) == "finished"
+    m, seq = mau_va_seq(loa)
+    i = m.index(5)
+    assert set(m[:i]) == {2} and m[i:] == [5] * 30 + [6] * 30        # không mất đầu nguồn mới, không lẫn nhạc cũ
+    assert seq == [(seq[0] + k) & 0xFFFF for k in range(len(seq))] and "FLUSH" not in loa.phuong_thuc()
+    assert [d[1] for _, d, _ in loa.audio].count(0xE0) == 1
+    gio = [t for t, _, _ in loa.audio]
+    assert max(b - a for a, b in zip(gio, gio[1:])) < 0.1            # nhịp gửi không hụt lúc đổi
+
+
+async def test_doi_nguon_khi_loa_chua_ra_tieng_thi_flush(loa):
+    loa.do_tre = 44100
+    ph = phien(loa, nguon(pcm_hang(2, 500)))
+    tac_vu = asyncio.create_task(ph.chay())
+    await asyncio.wait_for(ph.da_bat_dau.wait(), 3)
+    await ph.doi_nguon(await A.NguonSan.mo(nguon(pcm_hang(5, 30)), 2))
+    assert await asyncio.wait_for(tac_vu, 5) == "finished"
+    assert loa.phuong_thuc().count("FLUSH") == 1
+    m, _ = mau_va_seq(loa)
+    i = m.index(5)
+    assert m[i:] == [5] * 30 and loa.audio[i][1][1] == 0xE0
+    fl = next(r for r in loa.yeu_cau if r[1] == "FLUSH")
+    assert fl[3]["rtp-info"].startswith(f"seq={struct.unpack('>H', loa.audio[i][1][2:4])[0]};")
+
+
+async def test_doi_nguon_khi_tam_dung_roi_tiep_chi_nghe_nguon_moi(loa):
+    ph = phien(loa, nguon(pcm_hang(2, 500)))
+    tac_vu = asyncio.create_task(ph.chay())
+    await asyncio.wait_for(ph.da_bat_dau.wait(), 3)
+    await asyncio.sleep(0.2)
+    await ph.tam_dung()
+    await asyncio.sleep(0.05)
+    n = len(loa.audio)
+    await ph.doi_nguon(await A.NguonSan.mo(nguon(pcm_hang(5, 30)), 2))
+    await asyncio.sleep(0.1)
+    assert ph.trang_thai == "tam_dung" and ph.vi_tri == 0.0 and len(loa.audio) == n
+    await ph.tiep()
+    assert await asyncio.wait_for(tac_vu, 5) == "finished"
+    assert mau_va_seq(loa)[0][n:] == [5] * 30
+
+
+async def test_doi_nguon_luc_loa_dang_phat_not_cuoi_bai(loa):
+    loa.do_tre = 44100
+    ph = phien(loa, nguon(pcm_hang(2, 20)))
+    tac_vu = asyncio.create_task(ph.chay())
+    await asyncio.wait_for(ph.da_bat_dau.wait(), 3)
+    await asyncio.sleep(1.05)                                        # đã gửi hết bài, loa đang phát phần đệm
+    await ph.doi_nguon(await A.NguonSan.mo(nguon(pcm_hang(5, 30)), 2))
+    assert await asyncio.wait_for(tac_vu, 5) == "finished"
+    assert mau_va_seq(loa)[0] == [2] * 20 + [5] * 30
+
+
+async def test_doi_nguon_khi_phien_da_het_thi_loi_va_dong_nguon_moi(loa):
+    ph = phien(loa, nguon(pcm_hang(2, 4)))
+    await ph.chay()
+    dong = []
+
+    async def gen():
+        try:
+            yield pcm_hang(5, 4)
+            yield pcm_hang(5, 4)
+        finally:
+            dong.append(1)
+    with pytest.raises(A.LoiAirPlay):
+        await ph.doi_nguon(await A.NguonSan.mo(gen, 2))
+    assert dong == [1]
+
+
+async def test_nguon_san_rong_hoac_cham_la_loi():
+    with pytest.raises(A.LoiAirPlay, match="không có tiếng"):
+        await A.NguonSan.mo(nguon(), 1)
+
+    async def cham():
+        await asyncio.sleep(5)
+        yield b"x"
+    with pytest.raises(A.LoiAirPlay, match="chưa có tiếng"):
+        await A.NguonSan.mo(cham, 0.05)
+
+
+@pytest.mark.parametrize(("than", "mong_doi"), [
+    ("echo 215.4", 215.4), ("echo N/A", None), ("exit 1", None), ("exec sleep 30", None)])
+async def test_do_thoi_luong_bang_tien_trinh_rieng(tmp_path, than, mong_doi):
+    fp = tmp_path / "ffprobe"
+    fp.write_text(f"#!/bin/sh\n{than}\n")
+    fp.chmod(0o755)
+    assert await A.do_thoi_luong("http://nguon.example/a", str(fp), toi_da=0.5) == mong_doi
+    assert await A.do_thoi_luong("file:///etc/passwd", str(fp)) is None
+
+
 # ── nguồn ffmpeg (ffmpeg giả là một script Python) ───────────────────────────
 
 FFMPEG_GIA = '''#!{py}

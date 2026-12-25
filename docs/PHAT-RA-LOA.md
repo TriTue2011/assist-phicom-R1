@@ -73,7 +73,9 @@ Loa đệm khoảng 2 giây (`Audio-Latency`) nên tiếng ra chậm hơn DLNA c
 
 **Khác DLNA:**
 
-- Không biết thời lượng bài (`media_duration` trống) và **không tua tại chỗ**: tua = phát lại từ vị trí đó (ffmpeg `-ss`), nên có một quãng ngắt.
+- Thời lượng (`media_duration`) được đo NGẦM bằng một `ffprobe` riêng sau khi nhạc đã phát 5 giây, đo xong thanh tua mới hiện. Không đo được (đài trực tiếp, không có ffprobe) thì để trống, nhạc không bị ảnh hưởng.
+- Tua = giải mã sẵn từ vị trí mới (ffmpeg `-ss`) rồi **đổi nguồn ngay trong phiên**, loa không phải nối lại. Nhạc cũ còn phát nốt ~2 giây trong bộ đệm của loa rồi nhảy thẳng sang chỗ mới, không có quãng im. Loa chưa ra tiếng nào thì gửi `FLUSH` để khỏi nghe một mẩu ở vị trí cũ. Đang tạm dừng thì vẫn tạm dừng. Giải mã hỏng thì báo lỗi và nhạc giữ nguyên.
+- Phát nhóm (`play_group`): tua một loa là tua cả nhóm (tua riêng một loa sẽ lệch nhóm).
 - Tạm dừng = `FLUSH`; phát tiếp phát lại phần đã gửi mà chưa kịp nghe nên tiếp đúng chỗ đã dừng.
 - Báo tin (TTS) khi đang nghe nhạc (không bật `tts_song_song_airplay`): nhạc tạm dừng, tin phát, rồi nhạc được đặt lại và tua về vị trí cũ (`giu_nhac`) — tức nhạc **bắt đầu lại** từ vị trí cũ, có một quãng ngắt, như đường DLNA.
 - Cổng RAOP lúc đo (28/10/2026) là `5012`; nếu đổi sau khi loa khởi động lại thì sửa `airplay_port` trong Tuỳ chọn. Công tắc AirPlay của loa được bật tự động khi cần.
