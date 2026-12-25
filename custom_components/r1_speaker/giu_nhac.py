@@ -304,7 +304,7 @@ class MusicKeeper:
                 pass
             await asyncio.sleep(CHO_DOC_LAI_S)
         _LOGGER.warning("%s: tua về %.0f s không có tác dụng sau %d lần (vị trí đọc lại: %s) — bài có thể đang phát từ đầu; "
-                        "renderer có thể không cho tua luồng này (thử «Đường phát» = AirPlay: tua bằng cách phát lại từ vị trí đó)",
+                        "renderer có thể không cho tua luồng này (thử «Đường phát» = AirPlay: HA tự giải mã từ vị trí đó)",
                         eid, muc_tieu, SO_LAN_TUA, vi_tri)
 
     async def _call(self, service: str, data: dict[str, Any]) -> bool:

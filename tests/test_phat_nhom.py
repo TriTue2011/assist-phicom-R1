@@ -33,7 +33,7 @@ def nguon():
 
         async def gen():
             await asyncio.sleep(0.15)                       # ffmpeg khởi động chậm: khúc đầu phải sẵn khi điểm hẹn mở
-            yield pcm(100)
+            yield pcm(100) if not bat_dau else array.array("h", [7] * (ap_mod.KHUNG_MOI_GOI * 2 * 100)).tobytes()
         return gen
     with mock.patch.object(ap_mod, "tao_nguon", new=tao):
         yield goi
@@ -97,3 +97,18 @@ async def test_nguon_hong_thi_moi_loa_nhan_loi_khong_ai_cho_mai(hass, hai_loa):
         with pytest.raises(HomeAssistantError, match="Cả nhóm không phát được"):
             async with asyncio.timeout(20):
                 await phat_nhom(hass, [LOA1, LOA2])
+
+
+async def test_tua_mot_loa_la_tua_ca_nhom_cung_moc(hass, hai_loa, nguon):
+    ra, rb = hai_loa
+    await phat_nhom(hass, [LOA1, LOA2])
+    await hass.services.async_call("media_player", "media_seek", {"entity_id": LOA1, "seek_position": 120}, blocking=True)
+    assert len(nguon) == 2                                        # một bộ giải mã cho lượt phát, một cho lượt tua
+    for x in (LOA1, LOA2):
+        assert 120 <= hass.states.get(x).attributes["media_position"] < 121
+    async with asyncio.timeout(5):
+        while any(hass.states.get(x).state != "idle" for x in (LOA1, LOA2)):
+            await asyncio.sleep(0.05)
+    dau = [next(t for t, d, _ in r.audio if d[12:14] == b"\x00\x07") for r in (ra, rb)]
+    assert abs(dau[0] - dau[1]) < 0.05
+    assert all(r.phuong_thuc().count("RECORD") == 1 for r in (ra, rb))
