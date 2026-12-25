@@ -39,6 +39,7 @@ from homeassistant.components import media_source
 from homeassistant.components.media_player.browse_media import async_process_play_media_url
 from homeassistant.helpers.network import NoURLAvailableError, get_url, is_hass_url
 import yarl
+from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import voluptuous as vol
@@ -88,6 +89,29 @@ MUSIC_SERVICES = False
 #: Khoá trong ``hass.data[DOMAIN]``: các ``R1Player`` đang có mặt, theo entity_id.
 HOA_LOA = "media_players"
 SERVICE_PLAY_GROUP = "play_group"
+#: Tích hợp TriTue YouTube (HACS): khi nó đang phát trên loa này, Bài kế / Bài trước = ``tritue_youtube_player.skip`` cho phiên chứa loa.
+YOUTUBE_DOMAIN = "tritue_youtube_player"
+YOUTUBE_SKIP = "skip"
+
+
+@callback
+def phien_youtube(hass: HomeAssistant, entity_id: str) -> tuple[str, str] | None:
+    """``(entry_id, session_id)`` của phiên TriTue YouTube đang phát ra ``entity_id``, hoặc None. Đọc thuộc tính ``sessions`` /
+    ``config_entry_id`` mà thực thể YouTube khai (như script mẫu của chủ máy), không import gì của tích hợp kia."""
+    if not hass.services.has_service(YOUTUBE_DOMAIN, YOUTUBE_SKIP):
+        return None
+    for st in hass.states.async_all("media_player"):
+        entry_id = st.attributes.get("config_entry_id")
+        phien = st.attributes.get("sessions")
+        if not entry_id or not isinstance(phien, list):
+            continue
+        entry = hass.config_entries.async_get_entry(str(entry_id))
+        if entry is None or entry.domain != YOUTUBE_DOMAIN:
+            continue
+        for s in phien:
+            if isinstance(s, dict) and s.get("session_id") and entity_id in (s.get("output_entity_ids") or []):
+                return str(entry_id), str(s["session_id"])
+    return None
 
 
 def _dang_ky_phat_nhom(hass: HomeAssistant) -> None:
@@ -207,6 +231,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
         self._tin_dlna_dang = False          # NV303: tin DLNA song song đang chạy trên renderer: kết quả hỏi renderer KHÔNG phải của nhạc (cổng ``_doc``)
         self._ap_goc = 0.0                   # giây của bài mà phiên AirPlay hiện tại bắt đầu (sau khi tua)
         self._ap_url: str | None = None      # địa chỉ đã giải ra, để tua = phát lại từ vị trí đó
+        self._yt: tuple[str, str] | None = None  # (entry_id, session_id) phiên TriTue YouTube đang phát ra loa này: có thì hiện Bài kế/Bài trước
 
     @property
     def _dmr(self) -> R1Dmr:
@@ -223,6 +248,43 @@ class R1Player(R1Entity, MediaPlayerEntity):
         loa = self.hass.data.setdefault(DOMAIN, {}).setdefault(HOA_LOA, {})        # để dịch vụ ``play_group`` tìm thực thể theo entity_id
         loa[self.entity_id] = self
         self.async_on_remove(lambda: loa.pop(self.entity_id, None))
+        # Phiên YouTube bắt đầu/kết thúc/đổi loa → bật/tắt nút Bài kế/Bài trước ngay (không chờ lượt hỏi renderer).
+        self.async_on_remove(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._cap_nhat_youtube, event_filter=self._loc_youtube))
+        self._yt = phien_youtube(self.hass, self.entity_id)
+
+    @callback
+    def _loc_youtube(self, data) -> bool:
+        if data["entity_id"] == self.entity_id or not data["entity_id"].startswith("media_player."):
+            return False
+        return any(st is not None and "sessions" in st.attributes for st in (data["old_state"], data["new_state"]))
+
+    @callback
+    def _cap_nhat_youtube(self, _event=None) -> None:
+        moi = phien_youtube(self.hass, self.entity_id)
+        if moi != self._yt:
+            self._yt = moi
+            self.async_write_ha_state()
+
+    @property
+    def supported_features(self) -> MediaPlayerEntityFeature:
+        f = self._attr_supported_features
+        if self._yt is not None:
+            f |= MediaPlayerEntityFeature.NEXT_TRACK | MediaPlayerEntityFeature.PREVIOUS_TRACK
+        return f
+
+    async def async_chuyen_bai(self, buoc: int) -> None:
+        """Bài kế (``buoc`` = 1) / bài trước (-1) của phiên TriTue YouTube đang phát trên loa này."""
+        yt = phien_youtube(self.hass, self.entity_id)
+        if yt is None:
+            raise ServiceValidationError(f"{self.entity_id}: không có phiên TriTue YouTube nào đang phát trên loa này để chuyển bài")
+        await self.hass.services.async_call(YOUTUBE_DOMAIN, YOUTUBE_SKIP, {
+            "entry_id": yt[0], "session_id": yt[1], "step": -1 if buoc < 0 else 1}, blocking=True)
+
+    async def async_media_next_track(self) -> None:
+        await self.async_chuyen_bai(1)
+
+    async def async_media_previous_track(self) -> None:
+        await self.async_chuyen_bai(-1)
 
     @callback
     def _handle_coordinator_update(self) -> None:
