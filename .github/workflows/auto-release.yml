@@ -1,0 +1,90 @@
+name: Auto Release
+
+# Tự tăng số phiên bản (patch) trong manifest.json mỗi khi có mã tích hợp mới đẩy lên main, rồi gọi «Release integration» để tạo
+# GitHub Release (HACS chỉ báo «có cập nhật» khi có Release). Giống Auto Release của kho Ralo.
+#
+# - Chạy khi push lên main có đụng custom_components/** (đổi README, workflow… thì không phát hành).
+# - Nếu lần đẩy đó đã tự sửa manifest.json (người bump tay) thì KHÔNG tăng thêm: release.yml tự phát hành số đó.
+# - Commit «release: v…» và commit có «[skip release]» bị bỏ qua (tránh vòng lặp).
+# - Chỉ phát hành khi main vẫn đúng commit vừa đẩy; có commit mới hơn thì lượt của commit mới lo.
+# - Gọi release.yml bằng workflow_dispatch vì push do GITHUB_TOKEN gây ra không tự kích hoạt workflow khác.
+# - Chạy tay (workflow_dispatch) cũng được: tăng patch trên main hiện tại rồi phát hành.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/**
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Tăng phiên bản + gọi Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (!startsWith(github.event.head_commit.message, 'release: v') &&
+       !contains(github.event.head_commit.message, '[skip release]'))
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Quyết định có tăng số không
+        id: quyet
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "push" ]; then
+            if [ "$(git rev-parse HEAD)" != "$SHA" ]; then
+              echo "::notice::main đã tiến tới commit mới hơn — bỏ qua, lượt của commit mới sẽ phát hành."
+              echo "tang=0" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            if git diff --name-only "$BEFORE" "$SHA" 2>/dev/null | grep -qx 'custom_components/r1_speaker/manifest.json'; then
+              echo "::notice::Lần đẩy này đã tự sửa manifest.json — không tăng thêm; release.yml phát hành số đó."
+              echo "tang=0" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          fi
+          echo "tang=1" >> "$GITHUB_OUTPUT"
+
+      - name: Tăng patch trong manifest.json và đẩy lên main
+        if: steps.quyet.outputs.tang == '1'
+        run: |
+          set -euo pipefail
+          NEW=$(python3 - <<'PY'
+          import re
+          p = "custom_components/r1_speaker/manifest.json"
+          s = open(p, encoding="utf-8").read()
+          m = re.search(r'("version"\s*:\s*")(\d+)\.(\d+)\.(\d+)(")', s)
+          if not m:
+              raise SystemExit("manifest.json không có version dạng x.y.z")
+          new = f"{m.group(2)}.{m.group(3)}.{int(m.group(4)) + 1}"
+          open(p, "w", encoding="utf-8").write(s[:m.start()] + m.group(1) + new + m.group(5) + s[m.end():])
+          print(new)
+          PY
+          )
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add custom_components/r1_speaker/manifest.json
+          git commit -m "release: v${NEW}"
+          git push origin HEAD:main
+          echo "VERSION=${NEW}" >> "$GITHUB_ENV"
+
+      - name: Gọi Release integration cho commit vừa tăng số
+        if: steps.quyet.outputs.tang == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release.yml --ref main
