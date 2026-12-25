@@ -22,7 +22,7 @@ hoặc phải khởi động lại loa). Tích hợp chống bằng ba lớp: l�
 được **lưu qua lần khởi động lại của HA** (`.storage/r1_speaker.dmr.<entry_id>`), nên sau khi HA lên lại nối thẳng được mà không cần SSDP; và
 **tự chữa**: lệnh của người dùng (phát, tạm dừng, phát tiếp, dừng, tua) mà không tìm thấy renderer trong khi APK vẫn nối thì tích hợp tắt rồi bật
 lại DLNA của loa (renderer dựng lại từ đầu) và chờ tối đa 15 giây cho renderer lên rồi làm tiếp. Mỗi 2 phút tối đa một lần; vòng hỏi trạng thái nền
-và tin báo song song không tự chữa.
+không tự chữa.
 
 `tts.speak` và `media_player.play_media` đều đi đường này; `media-source://` được giải ra URL, URL tương đối được đổi thành địa chỉ
 HA mà loa tới được. Âm lượng chỉnh bằng `number.phicomm_r1_volume` (đường APK có sẵn).
@@ -67,7 +67,7 @@ tín hiệu chắc chắn, không theo cảm giác chậm:
 Cả hai đều hỏng thì báo một lỗi nêu tên cả hai đường. Thuộc tính `duong_phat` (`dlna`/`airplay`) trên `media_player.r1_loa` cho biết đường đang ra tiếng. Khi AirPlay
 đang phát, kết quả hỏi DLNA bị bỏ qua tại một cổng duy nhất để không ghi đè trạng thái.
 
-**AirPlay ở đây là PCM không nén, không mã hoá** (SDP `L16/44100/2`, loa báo hỗ trợ qua mDNS `cn=0,1`, `et=0,1`). Tiếng được giải mã bằng **ffmpeg của máy chạy HA**
+**AirPlay ở đây là ALAC không nén (không mất tiếng) + mã AES**: loa quảng bá cả PCM không mã hoá nhưng thật ra từ chối (`ANNOUNCE` trả RTSP 400). Tiếng được giải mã bằng **ffmpeg của máy chạy HA**
 (bản HA OS/Container chuẩn đều có) nên nhận mọi định dạng ffmpeg đọc được, kể cả m4a/opus của YouTube; chỉ nhận địa chỉ `http(s)` (ffmpeg bị khoá giao thức, không đọc được `file:`).
 Loa đệm khoảng 2 giây (`Audio-Latency`) nên tiếng ra chậm hơn DLNA chừng đó.
 
@@ -75,7 +75,7 @@ Loa đệm khoảng 2 giây (`Audio-Latency`) nên tiếng ra chậm hơn DLNA c
 
 - Không biết thời lượng bài (`media_duration` trống) và **không tua tại chỗ**: tua = phát lại từ vị trí đó (ffmpeg `-ss`), nên có một quãng ngắt.
 - Tạm dừng = `FLUSH`; phát tiếp phát lại phần đã gửi mà chưa kịp nghe nên tiếp đúng chỗ đã dừng.
-- Báo tin (TTS) khi đang nghe nhạc: nhạc tạm dừng, tin phát, rồi nhạc được đặt lại và tua về vị trí cũ (`giu_nhac`) — tức nhạc **bắt đầu lại** từ vị trí cũ, có một quãng ngắt, như đường DLNA.
+- Báo tin (TTS) khi đang nghe nhạc (không bật `tts_song_song_airplay`): nhạc tạm dừng, tin phát, rồi nhạc được đặt lại và tua về vị trí cũ (`giu_nhac`) — tức nhạc **bắt đầu lại** từ vị trí cũ, có một quãng ngắt, như đường DLNA.
 - Cổng RAOP lúc đo (28/10/2026) là `5012`; nếu đổi sau khi loa khởi động lại thì sửa `airplay_port` trong Tuỳ chọn. Công tắc AirPlay của loa được bật tự động khi cần.
 
 **Không làm** (nói thẳng để khỏi hiểu nhầm): đây là AirPlay từng loa một, **không có đồng bộ nhiều loa** kiểu Music Assistant/`cliairplay`; hai loa AirPlay chạy cùng lúc sẽ
@@ -105,29 +105,19 @@ sai với bài không biết thời lượng); bản vá `NV287-VA-PLAYER.diff` 
 | Phương án | Làm gì | Trạng thái |
 |---|---|---|
 | C — sửa «hết bài» giả (luôn bật) | Trong lúc có lượt giữ nhạc đang mở, renderer về idle được khai `idle_reason=dang_giu` (Stop của người dùng vẫn là `stopped`), kể cả đường DLNA lẫn đường AirPlay (trước đây AirPlay hết phiên là `finished` dù đó chỉ là tin). Hết giữ nhạc, nhạc phát lại thì `idle_reason` biến mất như cũ. | Đã làm, có test với renderer giả; hành vi của bộ điều khiển đã kiểm bằng mã thật của nó. |
-| A — tin đi AirPlay song song (`tts_song_song_airplay`, mặc định tắt) | Tin mở một phiên RAOP **riêng**, không dừng DLNA, không đổi `_duong`/`_uri`/`idle_reason`/trạng thái của thực thể. Nhạc DLNA vẫn là «bài đang phát» suốt lúc tin nói nên không cần khôi phục, không có cửa cho «hết bài» giả. Dùng khi nhạc đang ở DLNA; không có nhạc thì về đường thường. Tin song song mở không được thì về đường thường (nhả lượt giữ duck rồi giữ lại kiểu tạm dừng). | Đã làm, có test với RAOP giả + DLNA giả. **Chưa đo trên loa thật.** |
-| A' — tin đi DLNA khi nhạc ở AirPlay (NV303, 0.13.0, cùng công tắc `tts_song_song_airplay`, mặc định tắt) | Chiều ngược của A: nhạc AirPlay thì tin báo đi `play_media announce` tới renderer DLNA của loa, **không** FLUSH/TEARDOWN/đổi gì phiên AirPlay của nhạc; theo dõi tin bằng chính trạng thái renderer DLNA (không qua cổng `_doc`, nên `idle_reason` không bao giờ thấy trạng thái của tin). Renderer chưa lên sau 4 giây / từ chối / không phát sau 6 giây thì **dừng renderer** rồi về đường thường (tạm dừng nhạc, phát tin, khôi phục). Hạ nhạc nền (B) áp cho cả hai chiều; muốn hạ mà chưa đọc được âm lượng thì về đường thường ngay (hạ mù phải tạm dừng nhạc). | Đã làm, có test với RAOP giả + DLNA giả. **Chưa đo trên loa thật** xem loa có trộn được DLNA + RAOP. |
-| B — hạ nhạc nền (`ha_nhac_xuong`, mặc định tắt, `ha_nhac_nac` mặc định 5 nấc) | Chỉ có tác dụng khi A bật: trong lúc tin song song phát, nhạc DLNA nhỏ đi N nấc (thang 0–15 của loa, qua đúng đường `volume_set` → APK `setStreamVolume`), rồi trả **đúng mức cũ** khi bên cuối cùng nhả — kể cả khi tin lỗi hoặc bị huỷ (nhả chạy trong `finally`). Không đọc được mức cũ (APK mic chưa nối) thì về tạm dừng như cũ, không hạ mù. Giữa lúc hạ nhạc mà phiên đàm thoại mở mic thì nhạc được tạm dừng nốt (nhỏ vẫn lọt vào mic). | Đã làm, có test cả đường âm lượng thật (`volume_set` → `mic_server`). **Chưa đo trên loa thật.** |
+| A — trộn tin vào nhạc AirPlay (`tts_song_song_airplay`, mặc định tắt) | Nhạc đang ở AirPlay thì HA cộng PCM của tin vào chính luồng nhạc đang gửi (`airplay.TinChen`): không mở phiên thứ hai, không FLUSH, trạng thái thực thể không đổi. Tin nghe trễ khoảng 2 giây (bộ đệm AirPlay của loa). Tin không giải mã được thì về đường thường. Nhạc ở DLNA thì luôn đi đường thường (tạm dừng, phát tin, phát lại). `extra.volume` và «Âm lượng tin báo» đổi âm lượng cả loa nên không áp cho tin trộn. | Đã làm, có test với RAOP giả. |
+| B — hạ nhạc nền (`ha_nhac_xuong`, mặc định tắt, `ha_nhac_nac` mặc định 5 nấc) | Chỉ có tác dụng khi A trộn tin: phần nhạc nhân hệ số −3 dB mỗi nấc trong lúc tin nói, tin giữ nguyên độ to. Không đụng âm lượng loa. | Đã làm, có test. |
 
-**Chưa đo, phải đo trước khi bật A/B trên loa thật** (đây là hai điều mã không tự trả lời được): (1) Android trên loa có trộn được DLNA + RAOP
-cùng lúc hay không — nếu firmware chỉ cho một nguồn ra tiếng thì tin song song sẽ im hoặc cướp tiếng nhạc, phải tắt cờ; (2) RAOP có dùng luồng
-âm lượng riêng với `STREAM_MUSIC` hay không — nếu RAOP cũng đi `STREAM_MUSIC` thì hạ nhạc cũng hạ luôn tin, ducking vô nghĩa, phải tắt
-`ha_nhac_xuong` (giữ A nếu trộn được).
-
-### Kịch bản đo cho chủ máy (tối đa 5 bước)
-
-1. Phát nhạc qua DLNA lên `media_player.r1_loa`, ghi lại bài + vị trí.
-2. Ở Tuỳ chọn tích hợp, bật `tts_song_song_airplay` và `ha_nhac_xuong` (để `ha_nhac_nac` = 5). Cần APK mic đã nối (thực thể `number` âm lượng có giá trị): chưa nối thì nhạc bị **tạm dừng** thay vì nhỏ đi (log: «ducking: không đọc được mức âm lượng cũ»).
-3. Gọi tin báo (Thử dịch vụ: `tts.speak` tới `media_player.r1_loa`, hoặc `assist_satellite.announce`): nghe xem nhạc có nhỏ đi không, tin có đủ to không.
-4. Hết tin, kiểm tra `media_content_id` vẫn là bài nhạc cũ, vị trí chạy tiếp (không quay về đầu, không sang bài kế) và âm lượng về đúng mức ở bước 1.
-5. Kết luận: tin im hoặc nhạc dừng hẳn → tắt `tts_song_song_airplay`; tin cũng nhỏ đi theo nhạc → tắt `ha_nhac_xuong` (giữ A); cả hai đều đúng → giữ nguyên.
+**Vì sao không cho nhạc và tin đi hai đường (DLNA + AirPlay) cùng lúc:** cách này từng được làm (NV287/NV303) và **hỏng trên loa thật** (25/12/2026: tin
+vừa phát là nhạc tắt, tin xong nhạc không phát lại). Ứng dụng phát của loa (`com.phicomm.speaker.player` 0.2.5, lớp `EasyPlayer`, hàm `PlayingToPlaying`)
+chỉ giữ một nguồn: nguồn mới làm nguồn cũ bị `stop()`, tắt luôn bộ nhận AirPlay hoặc renderer DLNA của nó.
 
 ### Ví dụ: báo thức buổi sáng 30 phút (tự động hoá, không thêm mã tích hợp)
 
 `bao_thuc.py` hiện có **không** làm được đúng kịch bản này: báo thức kiểu `tts` của nó lặp lại **một lời nhắn cố định** mỗi `lap_s` giây cho tới
 khi bị tắt/hết `toi_da_s`, còn `hen_gio_tat_nhac` thì nhỏ dần rồi **dừng** nhạc — không có «nhạc 30 phút, mỗi 10 phút đọc thời gian còn lại rồi
 nhạc phát tiếp». Kịch bản này làm bằng tự động hoá HA (nhạc phát tiếp được là nhờ NV287; ở chế độ mặc định thì mỗi tin tạm dừng + khôi phục,
-ở chế độ song song thì nhạc không dừng):
+ở chế độ trộn tin với nhạc AirPlay thì nhạc không dừng):
 
 ```yaml
 alias: Báo thức buổi sáng 30 phút

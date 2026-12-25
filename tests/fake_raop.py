@@ -6,8 +6,28 @@ Ghi lại mọi yêu cầu RTSP (kèm giờ nhận), mọi gói UDP, và cho tes
 from __future__ import annotations
 
 import asyncio
+import base64
 import struct
 import time
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+#: Cặp khoá RSA sinh mới cho mỗi lần chạy test; ``conftest`` thay khoá công khai của bộ gửi bằng khoá này để loa giả giải được.
+KHOA_RIENG = rsa.generate_private_key(65537, 2048)
+
+
+def giai_alac(than: bytes) -> bytes:
+    """Khung ALAC không nén → PCM big-endian (đọc từng trường bit theo đặc tả, như bộ giải của Shairport)."""
+    v, tong = int.from_bytes(than, "big"), len(than) * 8
+
+    def bit(dau, n):
+        return (v >> (tong - dau - n)) & ((1 << n) - 1)
+    assert bit(0, 3) == 1, "phải là 2 kênh"
+    assert bit(19, 1) == 0 and bit(20, 2) == 0 and bit(22, 1) == 1, "cỡ mặc định, không nén"
+    n = 352 * 2 * 16
+    return bit(23, n).to_bytes(n // 8, "big")
 
 
 class _Udp(asyncio.DatagramProtocol):
@@ -18,7 +38,7 @@ class _Udp(asyncio.DatagramProtocol):
         self.tp = tp
 
     def datagram_received(self, data, addr):
-        self.ghi.append((time.monotonic(), data, addr))
+        self.ghi(data, addr)
 
 
 class FakeRaop:
@@ -28,7 +48,9 @@ class FakeRaop:
         self.tra_ma = tra_ma or {}                # {"ANNOUNCE": 453, ...}: trả mã lỗi cho phương thức đó
         self.dong_sau_record = dong_sau_record    # đóng kết nối RTSP ngay sau RECORD (kiểm bắt mất kết nối)
         self.yeu_cau: list[tuple[float, str, str, dict, bytes]] = []
-        self.audio: list[tuple[float, bytes, tuple]] = []
+        self.audio: list[tuple[float, bytes, tuple]] = []         # đã giải mã: tiêu đề RTP + PCM big-endian
+        self.audio_tho: list[bytes] = []                          # đúng như nhận trên dây
+        self._aes = None
         self.ctrl: list[tuple[float, bytes, tuple]] = []
         self.timing: list[tuple[float, bytes, tuple]] = []
         self._server = None
@@ -40,11 +62,36 @@ class FakeRaop:
 
     async def start(self, cong_tcp: int = 0):
         loop = asyncio.get_running_loop()
-        for ten, ds in (("data", self.audio), ("ctrl", self.ctrl), ("timing", self.timing)):
-            tp, _ = await loop.create_datagram_endpoint(lambda t=ten, d=ds: _Udp(t, d), local_addr=("127.0.0.1", 0))
+        for ten, ghi in (("data", self._nhan_tieng), ("ctrl", lambda d, a: self.ctrl.append((time.monotonic(), d, a))),
+                         ("timing", lambda d, a: self.timing.append((time.monotonic(), d, a)))):
+            tp, _ = await loop.create_datagram_endpoint(lambda t=ten, g=ghi: _Udp(t, g), local_addr=("127.0.0.1", 0))
             self._udp[ten] = tp
         self._server = await asyncio.start_server(self._khach, "127.0.0.1", cong_tcp)
         self.port = self._server.sockets[0].getsockname()[1]
+
+    def _nhan_tieng(self, data, addr):
+        self.audio_tho.append(data)
+        khoa, iv = self._aes
+        than, chan = data[12:], (len(data) - 12) // 16 * 16
+        ro = Cipher(algorithms.AES(khoa), modes.CBC(iv)).decryptor().update(than[:chan]) + than[chan:]
+        self.audio.append((time.monotonic(), data[:12] + giai_alac(ro), addr))
+
+    async def _doc_het_goi_cu(self):
+        """asyncio đọc mỗi vòng một gói UDP: gói của phiên trước có thể còn trong hàng đợi, phải giải bằng khoá cũ trước khi thay khoá."""
+        truoc = -1
+        while truoc != len(self.audio_tho):
+            truoc = len(self.audio_tho)
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+    def _doc_sdp(self, sdp: str) -> bool:
+        """Như Shairport trong loa thật: thiếu rsaaeskey / aesiv / fmtp là từ chối (RTSP 400)."""
+        a = dict(d[2:].split(":", 1) for d in sdp.splitlines() if d.startswith("a=") and ":" in d)
+        if not {"rsaaeskey", "aesiv", "fmtp"} <= a.keys():
+            return False
+        khoa, iv = (base64.b64decode(a[k] + "=" * (-len(a[k]) % 4)) for k in ("rsaaeskey", "aesiv"))
+        self._aes = KHOA_RIENG.decrypt(khoa, padding.OAEP(padding.MGF1(hashes.SHA1()), hashes.SHA1(), None)), iv
+        return True
 
     async def stop(self):
         if self._server:
@@ -81,6 +128,10 @@ class FakeRaop:
                 than = await reader.readexactly(int(dau["content-length"])) if "content-length" in dau else b""
                 self.yeu_cau.append((time.monotonic(), pt, url, dau, than))
                 ma = self.tra_ma.get(pt, 200)
+                if pt == "ANNOUNCE":
+                    await self._doc_het_goi_cu()
+                if pt == "ANNOUNCE" and ma == 200 and not self._doc_sdp(than.decode()):
+                    ma = 400
                 them = {}
                 if pt == "SETUP" and ma == 200:
                     tr = dict(p.split("=", 1) for p in dau["transport"].split(";") if "=" in p)

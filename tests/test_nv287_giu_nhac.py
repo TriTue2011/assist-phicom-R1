@@ -8,8 +8,7 @@ Hai tầng test:
 - Tầng giữ nhạc (bộ nhớ, ``FakeDmrPlayer``): ducking bằng âm lượng, lồng nhau,
   lỗi giữa chừng vẫn trả mức cũ, không đọc được mức thì về tạm dừng như cũ.
 - Tầng thực thể (renderer DLNA giả + RAOP giả): tin báo không được phát sinh
-  «hết bài», nhạc phát lại đúng URI/vị trí; chế độ tin song song qua AirPlay
-  không đụng tới DLNA đang phát.
+  «hết bài», nhạc phát lại đúng URI/vị trí. Tin trộn vào nhạc AirPlay: ``test_tin_tron.py``.
 """
 
 import asyncio
@@ -331,109 +330,6 @@ async def test_tin_bao_khong_phat_sinh_het_bai_va_nhac_phat_lai_dung_bai(hass, r
     assert "paused" in chuoi_trang_thai, chuoi_trang_thai
     assert thuoc_tinh(hass)["media_content_id"] == MUSIC
     assert "Seek" in [n for n, _ in dmr.actions]          # tua về vị trí đã chụp
-
-
-async def test_tin_song_song_airplay_khong_dung_dlna_dang_phat(hass, r1, dmr, raop, nguon):
-    """Chế độ tin song song: nhạc DLNA vẫn phát suốt lúc TTS đi AirPlay; DLNA
-    không nhận thêm SetAVTransportURI nào, TTS có phiên RAOP riêng.
-    LƯU Ý môi trường: sandbox này chặn UDP send (``Operation not permitted``)
-    nên ``raop.audio`` không bao giờ đầy ở đây — kể cả test cũ cũng đỏ ở đó;
-    test này vì vậy chứng minh bằng bắt tay RTSP (RECORD) + URI DLNA không đổi
-    + watcher báo xong (``announce_seq``), không dựa vào gói UDP tới được loa giả."""
-    nguon.so_goi[TTS] = 20
-    await them(hass, r1, raop, "dlna", tts_song_song_airplay=True, ha_nhac_xuong=False)
-    await phat(hass, MUSIC)
-    assert dmr.transport_state == "PLAYING"
-    await cho_state(hass, "playing")
-    await phat(hass, TTS, announce=True)
-    await cho(hass, lambda: "RECORD" in raop.phuong_thuc())
-    # Giữa lúc tin song song phát: URI DLNA KHÔNG được đổi (đó mới là tính chất
-    # chống nhảy bài). Trạng thái có thể là PLAYING (đọc được mức → không tạm
-    # dừng) hoặc PAUSED_PLAYBACK (môi trường test này mic_server không nối nên
-    # volume_level None → fallback tạm dừng đúng thiết kế; trên loa thật
-    # mic_server nối nên volume đọc được, không rơi về đây).
-    assert [a["CurrentURI"] for a in dmr.called("SetAVTransportURI")] == [MUSIC]
-    assert "Pause" not in [n for n, _ in dmr.actions]   # ducking tắt: nhạc không bao giờ bị tạm dừng, dù chưa đọc được âm lượng
-    assert thuoc_tinh(hass)["media_content_id"] == MUSIC
-    player = hass.data["entity_components"]["media_player"].get_entity(LOA)
-    await cho(hass, lambda: player.coordinator.talk.announce_seq >= 1)
-    await hass.async_block_till_done()
-    assert dmr.transport_state == "PLAYING"           # nhả giữ → phát lại (nếu đã tạm dừng)
-    assert [a["CurrentURI"] for a in dmr.called("SetAVTransportURI")] == [MUSIC]
-
-
-async def test_tin_song_song_khi_nhac_o_airplay_ma_dlna_khong_len_thi_ve_duong_thuong(hass, r1, dmr, raop, nguon, monkeypatch):
-    """Nhạc đang ở AirPlay: từ NV303 tin đi DLNA song song; renderer DLNA không lên được thì về đường tạm dừng/khôi phục thường
-    (tin vẫn phát hết, nhạc đặt lại)."""
-    monkeypatch.setattr(r1_mp, "DLNA_TIN_NGUOC_SAN_SANG", 0.6)
-    dmr.enabled = lambda: False
-    nguon.so_goi[TTS] = 20
-    await them(hass, r1, raop, "airplay", tts_song_song_airplay=True)
-    await phat(hass, MUSIC)
-    await cho_state(hass, "playing")
-    await phat(hass, TTS, announce=True)
-    await cho(hass, lambda: [u for u, _ in nguon.goi].count(MUSIC) >= 2)
-    assert [u for u, _ in nguon.goi][:3] == [MUSIC, TTS, MUSIC]
-    # tin không được chờ tự chữa renderer (tắt/bật lại DLNA, trễ ~17 giây), kể cả ở bước dọn dẹp
-    assert False not in [m["open"] for m in r1.commands("Set_DLNA_Open")]
-
-
-async def test_ducking_that_qua_mic_server_ha_nhac_roi_tra_dung_muc(hass, r1, dmr, raop, nguon):
-    """Đường SẢN XUẤT (không tiêm am_luong giả): MusicKeeper đọc ``volume_level`` của thực thể và đặt bằng ``volume_set`` →
-    ``mic_server.gui_am_luong``. Nhạc không tạm dừng, hạ 5 nấc, tin xong trả đúng mức 10."""
-    nguon.so_goi[TTS] = 60
-    await them(hass, r1, raop, "dlna", tts_song_song_airplay=True, ha_nhac_xuong=True, ha_nhac_nac=5)
-    player = hass.data["entity_components"]["media_player"].get_entity(LOA)
-    mic = player.coordinator.mic_server
-    mic.am_luong = (10, 15)
-    dat: list[int] = []
-
-    async def gui(muc):
-        dat.append(muc)
-        mic.am_luong = (muc, 15)
-        player.async_write_ha_state()
-
-    mic.gui_am_luong = gui
-    player.async_write_ha_state()
-    await phat(hass, MUSIC)
-    await cho_state(hass, "playing")
-    await phat(hass, TTS, announce=True)
-    await cho(hass, lambda: player.coordinator.talk.announce_seq >= 1)
-    await hass.async_block_till_done()
-    assert dat == [5, 10]
-    assert "Pause" not in [n for n, _ in dmr.actions]
-    assert [a["CurrentURI"] for a in dmr.called("SetAVTransportURI")] == [MUSIC]
-
-
-async def test_hai_tin_song_song_lien_tiep_khong_bao_gio_hai_phien_cung_luc(hass, r1, dmr, raop, nguon):
-    """Tin thứ hai đến khi tin thứ nhất còn đang nói: tin mới THAY tin cũ, không bao giờ hai phiên RAOP cùng chạy."""
-    nguon.so_goi[TTS] = 4000
-    dang_chay = {"n": 0, "cao": 0}
-    goc = r1_mp.PhienAirPlay
-
-    class PhienDem(goc):
-        async def chay(self):
-            dang_chay["n"] += 1
-            dang_chay["cao"] = max(dang_chay["cao"], dang_chay["n"])
-            try:
-                return await super().chay()
-            finally:
-                dang_chay["n"] -= 1
-
-    with mock.patch.object(r1_mp, "PhienAirPlay", PhienDem):
-        await them(hass, r1, raop, "dlna", tts_song_song_airplay=True)
-        player = hass.data["entity_components"]["media_player"].get_entity(LOA)
-        await phat(hass, MUSIC)
-        await cho_state(hass, "playing")
-        await phat(hass, TTS, announce=True)
-        await cho(hass, lambda: raop.phuong_thuc().count("RECORD") >= 1)
-        await phat(hass, TTS, announce=True)
-        await cho(hass, lambda: raop.phuong_thuc().count("RECORD") >= 2)
-        assert dang_chay["cao"] == 1
-        await player.async_media_stop()                    # Stop dừng cả phiên tin
-        await cho(hass, lambda: dang_chay["n"] == 0)
-        await hass.async_block_till_done()
-        assert player.coordinator.talk.music.holds == 0    # mọi lượt giữ đã nhả
 
 
 async def test_tin_bao_khi_khong_co_nhac_thi_idle_khong_phai_dang_giu(hass, r1, dmr, raop, nguon):

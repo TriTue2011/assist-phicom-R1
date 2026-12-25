@@ -100,8 +100,8 @@ Hai chế độ, **bạn chọn một** (ô «Chế độ đóng ADB» ở tuỳ
 | Lần khởi động lại cuối | sensor | Lúc HA gửi lệnh khởi động lại gần nhất (nhớ qua khởi động lại HA); thuộc tính `ly_do`, `ket_qua`, `ke_tiep` (lượt lịch kế tiếp), `dang_hoan` | chẩn đoán |
 | Độ trễ phát loa | sensor | Trễ trung bình (ms) từ lúc khúc PCM song công tới HA tới lúc ghi xong xuống loa; thuộc tính `hien_ms`, `max_ms`, `cho_hang_ms`, `ghi_r1_ms`, `hang_ms`, `bo_khuc`, `tran_ms` (trần hàng đợi 120 ms). Không gồm đệm trong loa (APK 1.5: ≥ 60 ms) | chẩn đoán |
 | Đường phát | select | Đường phát nhạc và tin ra loa: chỉ DLNA (mặc định) / DLNA trước, hỏng thì AirPlay / AirPlay trước, hỏng thì DLNA / chỉ AirPlay. Cùng tuỳ chọn `duong_phat` của hộp tuỳ chọn | cấu hình |
-| Tin báo đi đường ngược với nhạc | switch | Cùng tuỳ chọn `tts_song_song_airplay`: nhạc AirPlay thì tin báo đi DLNA, nhạc DLNA thì tin báo đi AirPlay; nhạc không dừng, lỗi thì rơi về đường thường (tạm dừng nhạc, phát tin, khôi phục). Mặc định TẮT (chưa đo trên loa thật xem loa có trộn được hai đường) | cấu hình |
-| Hạ nhạc nền khi loa nói | switch | Cùng tuỳ chọn `ha_nhac_xuong`: nhạc nhỏ đi trong lúc tin song song phát rồi trả đúng mức cũ. Mặc định TẮT | cấu hình |
+| Tin báo phát cùng lúc với nhạc | switch | Cùng tuỳ chọn `tts_song_song_airplay`: nhạc AirPlay thì HA trộn tin vào nhạc, nhạc không dừng; nhạc DLNA không trộn được nên tạm dừng, phát tin rồi phát tiếp. Mặc định TẮT | cấu hình |
+| Hạ nhạc nền khi loa nói | switch | Cùng tuỳ chọn `ha_nhac_xuong`: trong lúc tin trộn với nhạc AirPlay thì chỉ nhạc nhỏ đi (`ha_nhac_nac` nấc, mỗi nấc 3 dB). Mặc định TẮT | cấu hình |
 | Cổng AirPlay | number | Cùng tuỳ chọn `airplay_port`: cổng AirPlay (RAOP) của loa, 1–65535, mặc định 5012; đổi nếu AirPlay không nối được sau khi loa khởi động lại | cấu hình |
 | Số nấc hạ nhạc | number | Cùng tuỳ chọn `ha_nhac_nac`: 1–14 nấc (thang 0–15 của loa), mặc định 5 | cấu hình |
 | Khởi động lại theo lịch | switch | Bật/tắt lịch khởi động lại (mục 1), cùng tuỳ chọn `khoi_dong_lai_bat`. Mặc định TẮT | cấu hình |

@@ -255,18 +255,13 @@ DEFAULT_PHIM_MA = "195"
 CONF_DUONG_PHAT = "duong_phat"
 DEFAULT_DUONG_PHAT = "dlna"
 DUONG_PHAT_GIA_TRI = ("dlna", "dlna_truoc", "airplay_truoc", "airplay")
-#: NV287 — tin báo (TTS/announce) đi AirPlay SONG SONG trong khi nhạc vẫn ở DLNA,
-#: thay vì thay URI của renderer DLNA. Mặc định TẮT vì CHƯA ĐO trên loa thật xem
-#: Android trên loa có trộn được hai luồng (DLNA + RAOP) hay không; chỉ bật sau
-#: khi chủ máy đo theo kịch bản trong docs/PHAT-RA-LOA.md. Khi bật mà nhạc đang ở
-#: AirPlay (không có DLNA để giữ) thì tự về đường tạm dừng/khôi phục thường.
+#: Tin báo (TTS/announce) phát CÙNG LÚC với nhạc: nhạc đang ở AirPlay thì HA trộn tin vào chính luồng nhạc, nhạc không dừng. Nhạc ở DLNA thì loa tự
+#: tải nhạc nên không trộn được: tạm dừng nhạc, phát tin, phát lại. Loa không phát được DLNA + AirPlay cùng lúc (xem ``airplay.TinChen``). Mặc định
+#: TẮT. Tên khoá giữ nguyên để không mất tuỳ chọn đã lưu.
 CONF_TTS_SONG_SONG = "tts_song_song_airplay"
 DEFAULT_TTS_SONG_SONG = False
-#: NV287 — hạ nhạc nền khi loa nói (ducking). Chỉ có tác dụng khi tin đi song song
-#: (``tts_song_song_airplay`` bật): nhạc DLNA vẫn phát nhưng nhỏ đi ``ha_nhac_nac``
-#: nấc trong lúc tin phát, rồi trả đúng mức cũ (kể cả khi tin lỗi). Mặc định TẮT.
-#: Tin đi đường thường (thay URI DLNA) thì vẫn tạm dừng như cũ — hạ âm lượng lúc
-#: đó vô nghĩa vì nhạc đã im và tin cũng đi cùng luồng âm lượng đó.
+#: Hạ nhạc nền khi loa nói. Chỉ có tác dụng khi tin được trộn vào nhạc (``tts_song_song_airplay`` bật, nhạc ở AirPlay): nhạc nhỏ đi
+#: ``ha_nhac_nac`` nấc trong lúc tin phát, tin giữ nguyên độ to. Mặc định TẮT.
 CONF_HA_NHAC_XUONG = "ha_nhac_xuong"
 DEFAULT_HA_NHAC_XUONG = False
 CONF_HA_NHAC_NAC = "ha_nhac_nac"

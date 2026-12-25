@@ -1,13 +1,15 @@
 """Bộ gửi AirPlay 1 (RAOP) RIÊNG của tích hợp: không dùng ``apple_tv``/``pyatv``, không thêm thư viện Python nào.
 
 Chủ máy 29/10/2026: «Tích hợp riêng vào custom, không phụ thuộc bên khác để kiểm soát dễ hơn». Loa R1 báo (mDNS ``_raop._tcp``) ``cn=0,1`` (PCM, ALAC),
-``et=0,1`` (không mã hoá hoặc RSA), ``tp=UDP``, nên ta gửi **PCM 16 bit 44,1 kHz 2 kênh KHÔNG nén, KHÔNG mã hoá** (SDP ``L16/44100/2``).
+``et=0,1`` (không mã hoá hoặc RSA), ``tp=UDP`` — nhưng THẬT RA chỉ nhận **ALAC + AES (khoá bọc RSA)**: bộ nhận của loa là Shairport đời đầu, ``ANNOUNCE`` thiếu
+``rsaaeskey`` / ``aesiv`` / ``fmtp`` là trả ``400`` (đo trên hai loa thật 25/12/2026: PCM ``L16`` và ALAC không mã hoá đều 400, ALAC + AES chạy trọn phiên). Ta gửi khung
+ALAC kiểu «không nén» (chỉ đóng gói bit, không mất tiếng, không cần bộ nén).
 
 Giao thức (đặc tả không chính thức của RAOP + mã ``libraop`` MIT làm đối chiếu; đã chạy thử với loa giả cục bộ, xem ``tests/fake_raop.py``):
 
 * RTSP/TCP: ``OPTIONS`` → ``ANNOUNCE`` (SDP) → ``SETUP`` (``Transport`` nêu cổng ``control_port``/``timing_port`` của ta; loa trả ``server_port``, ``control_port``,
   ``timing_port``) → ``RECORD`` (``RTP-Info: seq;rtptime``; loa trả ``Audio-Latency`` tính bằng KHUNG) → ``SET_PARAMETER volume`` → ``FLUSH`` (tạm dừng) → ``TEARDOWN``.
-* RTP/UDP tới ``server_port``: gói 352 khung (1408 byte PCM đã đổi sang big-endian), kiểu 0x60, gói ĐẦU sau RECORD/FLUSH đặt bit marker (0xE0).
+* RTP/UDP tới ``server_port``: gói 352 khung (khung ALAC, các khối 16 byte trọn vẹn được mã AES-128-CBC, mỗi gói bắt đầu lại từ IV), kiểu 0x60, gói ĐẦU sau RECORD/FLUSH đặt bit marker (0xE0).
 * Kênh điều khiển (UDP): ta gửi gói đồng bộ kiểu 0xD4 mỗi giây (20 byte: dấu thời gian RTP trừ độ trễ, NTP, dấu thời gian RTP hiện tại); loa gửi yêu cầu gửi lại kiểu
   0xD5 (8 byte), ta trả kiểu 0xD6 kèm nguyên gói RTP cũ.
 * Kênh timing (UDP): loa hỏi kiểu 0xD2 (32 byte), ta trả kiểu 0xD3 (tham chiếu = giờ gửi của yêu cầu, giờ nhận, giờ gửi).
@@ -22,8 +24,10 @@ from __future__ import annotations
 
 import array
 import asyncio
+import base64
 import contextlib
 import logging
+import os
 import random
 import shutil
 import struct
@@ -31,6 +35,10 @@ import sys
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
+
+from cryptography.hazmat.primitives import hashes            # gói lõi của Home Assistant
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -82,6 +90,39 @@ def goi_am_thanh(seq: int, ts: int, ssrc: int, pcm_le: bytes, dau: bool, he_so: 
     return struct.pack(">BBHII", 0x80, 0x60 | (0x80 if dau else 0), seq & 0xFFFF, ts & 0xFFFFFFFF, ssrc & 0xFFFFFFFF) + a.tobytes()
 
 
+def khung_alac(pcm_be: bytes) -> bytes:
+    """Khung ALAC «không nén» cho đúng một gói 352 khung 16 bit 2 kênh: tiêu đề 23 bit (2 kênh, cỡ mặc định, cờ không nén), mẫu big-endian, dấu kết 111."""
+    so_bit = 23 + len(pcm_be) * 8 + 3
+    dem = -so_bit % 8
+    v = (((1 << 20) | 1) << (len(pcm_be) * 8 + 3)) | (int.from_bytes(pcm_be, "big") << 3) | 0b111
+    return (v << dem).to_bytes((so_bit + dem) // 8, "big")
+
+
+#: Khoá công khai AirPort Express: có trong mọi bộ gửi RAOP nguồn mở, khớp với khoá riêng mà Shairport công bố (không phải bí mật).
+_AIRPORT_N = ("59dE8qLieItsH1WgjrcFRKj6eUWqi+bGLOX1HL3U3GhC/j0Qg90u3sG/1CUtwC5vOYvfDmFI6oSFXi5ELabWJmT2dKHzBJKa3k9ok+8t9ucRqMd6DZHJ2YCCLlDR"
+              "KSKv6kDqnw4UwPdpOMXziC/AMj3Z/lUVX1G7WSHCAWKf1zNS1eLvqr+boEjXuBOitnZ/bDzPHrTOZz0Dew0uowxf/+sG+NCK3eQJVxqcaJ/vEHKIVd2M+5qL71yJ"
+              "Q+87X6oV3eaYvt3zWZYD6z5vYTcrtij2VZ9Zmni/UAaHqn9JdsBWLUEpVviYnhimNVvYFZeCXg/IdTQ+x4IRdiXNv5hEew==")
+KHOA_CONG_KHAI = rsa.RSAPublicNumbers(65537, int.from_bytes(base64.b64decode(_AIRPORT_N), "big")).public_key()
+
+
+class MaHoa:
+    """Khoá AES của một phiên. Thuật toán (OAEP-SHA1, CBC lặp IV mỗi gói) do giao thức RAOP quy định, chỉ để loa chịu nhận, không nhằm giữ bí mật."""
+
+    def __init__(self) -> None:
+        self._khoa, self._iv = os.urandom(16), os.urandom(16)
+
+    def sdp(self) -> str:
+        boc = KHOA_CONG_KHAI.encrypt(self._khoa, padding.OAEP(padding.MGF1(hashes.SHA1()), hashes.SHA1(), None))  # nosec B303
+        return "".join(f"a={ten}:{base64.b64encode(x).decode().rstrip('=')}\r\n" for ten, x in (("rsaaeskey", boc), ("aesiv", self._iv)))
+
+    def goi(self, rtp: bytes) -> bytes:
+        """Gói RTP mang PCM big-endian → gói RTP mang khung ALAC đã mã. Phần lẻ cuối (< 16 byte) để nguyên, đúng như loa giải."""
+        than = khung_alac(rtp[12:])
+        chan = len(than) & ~15
+        ma = Cipher(algorithms.AES(self._khoa), modes.CBC(self._iv)).encryptor()
+        return rtp[:12] + ma.update(than[:chan]) + than[chan:]
+
+
 def ntp_tu(thoi_gian_unix: float) -> tuple[int, int]:
     giay = int(thoi_gian_unix)
     return (giay + NTP_LECH) & 0xFFFFFFFF, int((thoi_gian_unix - giay) * (1 << 32)) & 0xFFFFFFFF
@@ -117,6 +158,80 @@ def tu_am_luong(muc: float) -> float:
     """0..1 → dB: 0 là tắt tiếng (-144), còn lại -30..0 (đúng thang RAOP)."""
     muc = min(max(float(muc), 0.0), 1.0)
     return -144.0 if muc <= 0 else round(-30.0 + 30.0 * muc, 6)
+
+
+def tron_tin(nhac_le: bytes, tin_le: bytes, he_so_nhac: float) -> bytes:
+    """Cộng tin báo vào nhạc (PCM16 LE cùng độ dài); nhạc nhân ``he_so_nhac`` trước, tổng bị cắt ở biên 16 bit (không tràn thành tiếng nổ)."""
+    a, b = array.array("h"), array.array("h")
+    a.frombytes(nhac_le)
+    b.frombytes(tin_le)
+    return array.array("h", [-32768 if v < -32768 else 32767 if v > 32767 else v
+                             for v in (int(x * he_so_nhac) + y for x, y in zip(a, b))]).tobytes()
+
+
+class TinChen:
+    """Tin báo TRỘN vào nhạc của một ``PhienAirPlay`` đang phát (``PhienAirPlay.chen``).
+
+    Vì sao trộn ở đây: ứng dụng phát của loa (``com.phicomm.speaker.player`` 0.2.5, ``EasyPlayer.PlayingToPlaying``) chỉ cho MỘT nguồn phát; nguồn
+    mới (DLNA hay AirPlay) làm nguồn cũ bị ``stop()``, tắt luôn bộ nhận của nó và không tự phát lại. Hai đường không bao giờ cùng ra tiếng được."""
+
+    SAN_BYTE = SAMPLE_RATE * BYTE_MAU // 4       # đủ 0,25 giây (hoặc hết tin) mới bắt đầu trộn: khỏi hụt tiếng ở đầu tin
+    DEM_BYTE = SAMPLE_RATE * BYTE_MAU * 5        # giải mã trước tối đa 5 giây
+
+    def __init__(self, tai_pcm: Callable[[], AsyncIterator[bytes]], he_so_nhac: float = 1.0) -> None:
+        self.he_so_nhac = he_so_nhac             # âm lượng NHẠC trong lúc tin nói (1.0 = giữ nguyên)
+        self.san = asyncio.Event()               # sẵn sàng trộn, hoặc đã hỏng (xem ``loi``)
+        self.xong = asyncio.Event()              # đã trộn hết, hỏng, hoặc bị huỷ
+        self.loi: Exception | None = None
+        self.bi_huy = False
+        self._buf = bytearray()
+        self._het = False
+        self._cho_trong = asyncio.Event()
+        self._tac = asyncio.get_running_loop().create_task(self._doc(tai_pcm), name="r1 airplay tin")
+
+    async def _doc(self, tai_pcm: Callable[[], AsyncIterator[bytes]]) -> None:
+        nguon = tai_pcm()
+        co_tieng = False
+        try:
+            async for chunk in nguon:
+                co_tieng = co_tieng or bool(chunk)
+                self._buf += chunk
+                if len(self._buf) >= self.SAN_BYTE:
+                    self.san.set()
+                while len(self._buf) >= self.DEM_BYTE:
+                    self._cho_trong.clear()
+                    await self._cho_trong.wait()
+        except Exception as exc:  # noqa: BLE001 — tin hỏng không được phá nhạc: đã có tiếng thì nói nốt phần có, chưa thì báo bên gọi
+            if co_tieng:
+                _LOGGER.warning("airplay: tin báo đứt giữa chừng (%s)", exc)
+            else:
+                self.loi = exc
+        finally:
+            aclose = getattr(nguon, "aclose", None)
+            if aclose is not None:
+                with contextlib.suppress(Exception):
+                    await aclose()
+        if not co_tieng:
+            self.loi = self.loi or LoiAirPlay("tin báo không có tiếng nào")
+            self.xong.set()
+        self._het = True
+        self.san.set()
+
+    def lay(self, n: int) -> bytes:
+        """``n`` byte kế tiếp, thiếu thì bù im lặng (bộ giải mã chậm: nhạc vẫn chạy đều). Lấy hết thì đặt ``xong``."""
+        ra = bytes(self._buf[:n])
+        del self._buf[:n]
+        self._cho_trong.set()
+        if self._het and not self._buf:
+            self.xong.set()
+        return ra + b"\x00" * (n - len(ra))
+
+    def huy(self) -> None:
+        if not self.xong.is_set():
+            self.bi_huy = True
+        self._tac.cancel()
+        self.san.set()
+        self.xong.set()
 
 
 # ── RTSP tối giản ────────────────────────────────────────────────────────────
@@ -208,6 +323,7 @@ class PhienAirPlay:
         self._vt_goc = 0.0                       # giây đã nghe tính tới lần tạm dừng gần nhất
         self._nghe_t0 = 0.0                      # mốc đồng hồ đơn điệu mà tiếng đầu BẮT ĐẦU được nghe
         self._am_luong: float | None = None
+        self._ma = MaHoa()
         self._rtsp: _Rtsp | None = None
         self._url = ""
         self._ctrl: _Giao | None = None
@@ -218,6 +334,8 @@ class PhienAirPlay:
         self._nen: list[asyncio.Task] = []
         self._so_goi_gui = 0
         self._so_gui_lai = 0
+        self._tin: TinChen | None = None         # tin báo đang trộn vào nhạc
+        self._danh_thuc = asyncio.Event()        # tạm dừng / có tin chen: đánh thức ``_cho_phat_not``
 
     # ── trạng thái ───────────────────────────────────────────────
 
@@ -272,7 +390,8 @@ class PhienAirPlay:
             ma, _, _ = await self._rtsp.yeu_cau("OPTIONS", "*")
             self._kiem(ma, "OPTIONS")
             sdp = (f"v=0\r\no=iTunes {sid} 0 IN IP4 {local}\r\ns=iTunes\r\nc=IN IP4 {self.host}\r\nt=0 0\r\n"
-                   "m=audio 0 RTP/AVP 96\r\na=rtpmap:96 L16/44100/2\r\n").encode("ascii")
+                   "m=audio 0 RTP/AVP 96\r\na=rtpmap:96 AppleLossless\r\n"
+                   f"a=fmtp:96 {KHUNG_MOI_GOI} 0 16 40 10 14 2 255 0 0 {SAMPLE_RATE}\r\n{self._ma.sdp()}").encode("ascii")
             ma, _, _ = await self._rtsp.yeu_cau("ANNOUNCE", self._url, {"Content-Type": "application/sdp"}, sdp)
             self._kiem(ma, "ANNOUNCE")
             loop = asyncio.get_running_loop()
@@ -343,7 +462,12 @@ class PhienAirPlay:
                 await self._gui_goi(bytes(buf) + b"\x00" * (BYTE_MOI_GOI - len(buf)))
             if not self.da_bat_dau.is_set():
                 raise LoiAirPlay("nguồn không có tiếng nào")
-            await self._cho_phat_not()
+            while True:
+                while self._tin is not None:    # hết bài mà tin còn dở (hoặc tới lúc loa đang phát nốt phần đệm): nói nốt trên nền im lặng
+                    await self._gui_goi(b"\x00" * BYTE_MOI_GOI)
+                await self._cho_phat_not()
+                if self._tin is None:
+                    break
         finally:
             aclose = getattr(nguon, "aclose", None)
             if aclose is not None:
@@ -351,9 +475,12 @@ class PhienAirPlay:
                     await aclose()
 
     async def _cho_phat_not(self) -> None:
-        """Hết nguồn: chờ loa phát nốt phần đã đệm (tính theo gói cuối), xử lý tạm dừng/tiếp tục trong lúc chờ."""
+        """Hết nguồn: chờ loa phát nốt phần đã đệm (tính theo gói cuối), xử lý tạm dừng/tiếp tục trong lúc chờ. Có tin chen vào thì trả ngay."""
         while True:
             await self._chay_duoc.wait()
+            self._danh_thuc.clear()
+            if self._tin is not None:
+                return
             if self._lai:
                 await self._xa_lai()
             het = self._neo_t + (self._n - self._neo_n) * GOI_S + self._do_tre_s() + 0.1
@@ -361,7 +488,7 @@ class PhienAirPlay:
             if cho <= 0:
                 return
             try:
-                await asyncio.wait_for(self._ev_tam_dung.wait(), cho)
+                await asyncio.wait_for(self._danh_thuc.wait(), cho)
             except TimeoutError:
                 return
 
@@ -387,7 +514,15 @@ class PhienAirPlay:
         if dau:
             self._gui_dong_bo(True)
         seq, ts = (self._seq0 + self._n) & 0xFFFF, (self._ts0 + self._n * KHUNG_MOI_GOI) & 0xFFFFFFFF
-        goi = goi_am_thanh(seq, ts, self._ssrc, pcm, dau, self._he_so() if self._he_so else 1.0)
+        he_so = self._he_so() if self._he_so else 1.0
+        tin = None if tu_lai else self._tin
+        if tin is None:
+            goi = goi_am_thanh(seq, ts, self._ssrc, pcm, dau, he_so)
+        else:                                    # âm lượng media và mức hạ nhạc chỉ áp cho NHẠC, không áp cho tin
+            goi = goi_am_thanh(seq, ts, self._ssrc, tron_tin(pcm, tin.lay(len(pcm)), he_so * tin.he_so_nhac), dau)
+            if tin.xong.is_set():
+                self._tin = None
+        goi = self._ma.goi(goi)
         self._dau = False
         self._data.tp.sendto(goi, self._dich_data)
         self._dem[seq] = goi
@@ -462,15 +597,33 @@ class PhienAirPlay:
 
     # ── điều khiển ───────────────────────────────────────────────
 
+    def chen(self, tin: TinChen) -> None:
+        """Trộn ``tin`` vào nhạc từ gói kế tiếp; tin đang nói (nếu có) bị thay."""
+        self.bo_chen()
+        self._tin = tin
+        self._danh_thuc.set()
+
+    def bo_chen(self) -> None:
+        tin, self._tin = self._tin, None
+        if tin is not None:
+            tin.huy()
+
+    @property
+    def do_tre_nghe(self) -> float:
+        """Từ lúc gửi một gói tới lúc loa phát nó ra (giây)."""
+        return self._do_tre_s() + DAN_DAU
+
     async def tam_dung(self) -> None:
         if self.trang_thai != "phat":
             return
+        self.bo_chen()                           # nhạc im (người dùng tạm dừng / phiên đàm thoại mở mic) thì tin trộn trong nó cũng im
         now = time.monotonic()
         do_tre = self._do_tre_s()
         self._lai = deque(p for t, p in self._lich_su if now - t < do_tre + DAN_DAU)   # đã gửi nhưng CHƯA kịp nghe (gói gửi sớm DAN_DAU giây)
         self._vt_goc = self.vi_tri
         self._chay_duoc.clear()
         self._ev_tam_dung.set()
+        self._danh_thuc.set()
         self._dat("tam_dung")
         seq, ts = (self._seq0 + self._n) & 0xFFFF, (self._ts0 + self._n * KHUNG_MOI_GOI) & 0xFFFFFFFF
         self._lich_su.clear()
@@ -497,6 +650,7 @@ class PhienAirPlay:
         self._kiem(ma, "SET_PARAMETER volume")
 
     async def _dong(self) -> None:
+        self.bo_chen()
         for t in self._nen:
             t.cancel()
         for t in self._nen:

@@ -8,7 +8,16 @@ import json
 import pytest
 from aiohttp import WSMsgType, web
 
+from custom_components.r1_speaker import airplay
+
 from .du_lieu_that import GET_EQ_CONFIG_MSG
+from .fake_raop import KHOA_RIENG
+
+
+@pytest.fixture(autouse=True)
+def _khoa_loa_gia(monkeypatch):
+    """Loa AirPlay giả giải bằng khoá riêng của nó: bộ gửi phải bọc khoá phiên bằng khoá công khai tương ứng."""
+    monkeypatch.setattr(airplay, "KHOA_CONG_KHAI", KHOA_RIENG.public_key())
 
 
 class FakeR1:
