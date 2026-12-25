@@ -1,5 +1,19 @@
 # Lịch sử thay đổi (Changelog)
 
+## 0.17.7 — Thanh tua khi phát AirPlay, AirPlay phát được thật, tự chữa DLNA kẹt (25/12)
+
+### Thay đổi chính
+- **Thanh tua khi phát qua AirPlay (`airplay.py`, `media_player.py`)**:
+  - Nhạc phát được 5 giây thì một `ffprobe` riêng mới đo thời lượng bài trong nền, đo xong thanh tua hiện ra. Không đo được (đài trực tiếp) thì không hiện, nhạc không bị ảnh hưởng.
+  - Tua ngay trong phiên đang phát, loa không phải nối lại: nhạc cũ phát nốt khoảng 2 giây trong bộ đệm của loa rồi nhảy sang chỗ mới, không có quãng im. Đang tạm dừng thì vẫn tạm dừng; không tải được vị trí mới thì báo lỗi và nhạc giữ nguyên.
+  - Phát nhóm (`play_group`): tua một loa là tua cả nhóm.
+- **AirPlay gửi ALAC có mã hoá (`airplay.py`)**: loa từ chối PCM và ALAC không mã hoá (RTSP 400) nên trước đây phiên AirPlay hỏng ngay ở bước mở và chỉ nghe được nhờ chuyển sang DLNA.
+- **Tin báo song song với nhạc AirPlay**: HA trộn tin vào chính luồng nhạc, nhạc không dừng. Bỏ cách phát tin qua DLNA song song vì loa chỉ phát được một nguồn một lúc.
+- **Tự chữa renderer DLNA kẹt sau khi Home Assistant khởi động lại (`dmr.py`)**: nhớ địa chỉ renderer, không giữ kết nối rảnh, và tắt/bật lại DLNA của loa khi lệnh của người dùng không thấy renderer. Tin báo không phải chờ bước này.
+- **Phiên TriTue YouTube trên loa**: có nút Bài kế/Bài trước; bấm Dừng là dừng cả phiên.
+- **Log**: AirPlay hỏng hoặc dừng giữa chừng được ghi ở mức `ERROR` kèm lý do.
+- **Phát hành**: GitHub tự tăng số phiên bản và tạo Release mỗi khi `main` có mã tích hợp mới (`auto-release.yml`).
+
 ## 0.17.6 — Giảm trễ phát loa song công xuống ≤ 120 ms và thêm đo trễ thực (20/12)
 
 Giảm bộ đệm phát trước khi PCM xuống loa R1 và bổ sung đo trễ chạy thật để xác định rõ phần trễ còn lại nằm phía loa/APK.
