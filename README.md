@@ -101,6 +101,94 @@ Loa gọi ngược về Home Assistant ở **cổng 18765** (mỗi loa thêm m�
 - **Home Assistant chạy bằng Docker:** dùng `network_mode: host`, hoặc công bố cổng trong compose (`ports: - "18765:18765"`). Docker **tự mở** cổng khi công bố, **không cần** thêm luật `ufw`.
 - Home Assistant OS / Supervised: không cần làm gì thêm.
 
+## Cast từ app YouTube ra loa
+
+Bấm nút **Cast** trong app YouTube trên điện thoại là nhạc ra loa R1. App YouTube không nói chuyện được với loa, nên cần thêm [tube2upnp](https://github.com/deaksa/tube2upnp) chạy cùng máy với Home Assistant. tube2upnp gửi nhạc vào **loa DLNA ảo** của tích hợp, rồi Home Assistant phát ra loa.
+
+```mermaid
+flowchart LR
+    subgraph DT["Điện thoại (cùng mạng nhà)"]
+        YT["App YouTube<br/>nút Cast"]
+        DL["App DLNA"]
+    end
+
+    subgraph MC["Máy chủ (Docker, network_mode: host)"]
+        T2U["tube2upnp<br/>mỗi loa một cổng: 3010, 3011…<br/>cổng nhạc 8018"]
+        subgraph HA["Home Assistant + r1_speaker"]
+            A1["Loa ảo «R1 Phòng khách»<br/>cổng 8021"]
+            A2["Loa ảo «R1 Phòng ngủ»<br/>cổng 8022"]
+            P1["media_player loa 1"]
+            P2["media_player loa 2"]
+        end
+    end
+
+    NET["YouTube"]
+    R1["Loa R1 phòng khách"]
+    R2["Loa R1 phòng ngủ"]
+
+    YT -- "Cast (DIAL)" --> T2U
+    NET -- "tải nhạc" --> T2U
+    T2U -- "DLNA" --> A1 & A2
+    DL -- "DLNA" --> A1 & A2
+    A1 --> P1
+    A2 --> P2
+    P1 -- "AirPlay hoặc DLNA<br/>(«Đường phát»)" --> R1
+    P2 -- "AirPlay hoặc DLNA<br/>(«Đường phát»)" --> R2
+```
+
+Chỉ Home Assistant nói chuyện với loa, vì loa chỉ chịu một nguồn phát. Nguồn bấm sau cùng thắng: Home Assistant phát bài khác thì app YouTube chuyển sang tạm dừng.
+
+**Bước 1. Bật loa ảo.** Gán **khu vực** cho từng loa trong Home Assistant, rồi vào **Cài đặt → Thiết bị & dịch vụ → Phicomm R1 Speaker → Cấu hình** → bật **«Loa DLNA ảo»**. Loa hiện trong mạng với tên `R1 <khu vực>`. Chưa gán khu vực thì tên là `Phicomm R1`: các loa trùng tên nhau và bộ lọc `^R1 ` bên dưới bỏ qua chúng.
+
+**Bước 2. Chạy tube2upnp.** Thêm vào `docker-compose.yaml`, đổi `ADVERTISE_IP` thành IP máy chủ của bạn:
+
+```yaml
+services:
+  tube2upnp:
+    # Bản fork có vá lỗi gọi YouTube dồn dập khi mất Internet
+    build: https://github.com/mkbyme/tube2upnp.git#d98fd3abca4c7f4d1a3e1d8057b6cd94e0f87936
+    image: tube2upnp:d98fd3a         # tên image tạo ra tại máy bạn, không có sẵn để docker pull
+    container_name: tube2upnp
+    restart: unless-stopped
+    network_mode: host               # dò tìm thiết bị cần multicast của mạng nhà
+    volumes:
+      - ./tube2upnp:/data            # nhớ cổng của từng loa: đừng xoá
+    environment:
+      TZ: "Asia/Ho_Chi_Minh"
+      ADVERTISE_IP: "192.168.1.10"   # IP máy chủ trong mạng nhà
+      RENDERER_INCLUDE: "^R1 "       # chỉ nhận loa ảo, không nhận loa gốc Phicomm_R1_xxxx
+      NAME_TEMPLATE: "{name}"
+      RECEIVER_BASE_PORT: "3010"     # mỗi loa một cổng: 3010, 3011…
+      MEDIA_PORT: "8018"
+      STATUS_PORT: "8019"            # trùng ô «Địa chỉ trang trạng thái tube2upnp» của tích hợp
+      STATUS_BIND: "127.0.0.1"
+      OUTPUT_FORMAT: "mp4"
+      CACHE_MB: "1024"
+      HISTORY: "false"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+```
+
+```bash
+mkdir -p tube2upnp && sudo chown 1000:1000 tube2upnp   # container chạy bằng người dùng 1000
+docker compose up -d --build tube2upnp
+```
+
+**Bước 3. Mở tường lửa máy chủ, chỉ cho mạng nhà** (ví dụ cho hai loa; đổi `192.168.1.0/24` cho đúng mạng của bạn). Không mở gì trên router.
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 1900 proto udp        # dò tìm thiết bị
+sudo ufw allow from 192.168.1.0/24 to any port 3010:3011 proto tcp   # nhận Cast
+sudo ufw allow from 192.168.1.0/24 to any port 8018 proto tcp        # luồng nhạc
+sudo ufw allow from 192.168.1.0/24 to any port 8021:8022 proto tcp   # loa DLNA ảo
+```
+
+**Bước 4. Kiểm:** mở app YouTube, bấm nút Cast, chọn `R1 <khu vực>`.
+
+> **Hai loa hiện trùng tên trong app YouTube?** App nhớ tên cũ của từng cổng, hay gặp sau khi xoá thư mục `tube2upnp` hoặc đổi khu vực của loa. Trên Android: **Cài đặt → Ứng dụng → YouTube → Buộc dừng → Xoá bộ nhớ đệm** (không cần xoá dữ liệu), rồi mở lại app.
+
+Chi tiết về đường phát: [docs/PHAT-RA-LOA.md](docs/PHAT-RA-LOA.md#cast-từ-điện-thoại-ra-loa-loa-dlna-ảo).
+
 ## Sửa lỗi
 
 | Thấy | Làm |
@@ -137,7 +225,7 @@ Chi tiết: [mục 11 (gỡ rối)](#11-gỡ-rối), [docs/CAI-UNG-DUNG.md](docs
 
 ## Mục lục
 
-Cài đặt nhanh, Sửa lỗi, Hạn chế bị tấn công qua ADB ở trên · [4. WiFi cho loa](#4-kết-nối-wifi-cho-loa-mới-hoặc-vừa-reset) · [5. Đèn](#5-đèn) · [6. Ứng dụng trên loa](#6-ứng-dụng-trên-loa-cài-từ-ha) ·
+Cài đặt nhanh, [Cast từ app YouTube](#cast-từ-app-youtube-ra-loa), Sửa lỗi, Hạn chế bị tấn công qua ADB ở trên · [4. WiFi cho loa](#4-kết-nối-wifi-cho-loa-mới-hoặc-vừa-reset) · [5. Đèn](#5-đèn) · [6. Ứng dụng trên loa](#6-ứng-dụng-trên-loa-cài-từ-ha) ·
 [7. Thông tin hệ thống](#7-thông-tin-hệ-thống-của-loa) · [8. Nút giữa](#8-nút-giữa) · [9. Mic về HA](#9-nối-mic-loa-về-ha) · [10. Từ đánh thức](#10-từ-đánh-thức-và-chỉnh-mic) ·
 [11. Gỡ rối](#11-gỡ-rối) · [12. Quyền riêng tư và bảo mật](#12-quyền-riêng-tư-và-bảo-mật) · [13. Phát triển và kiểm thử](#13-phát-triển-và-kiểm-thử)
 

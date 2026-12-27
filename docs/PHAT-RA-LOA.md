@@ -169,3 +169,17 @@ loa có chấp nhận đúng gói đồng bộ/timing này không, chưa thử f
 Loa trả lời SSDP unicast, công bố `MediaRenderer:1` (Platinum UPnP 1.0.4, cổng 1590 lúc đo); đọc `GetTransportInfo` được, hỗ trợ
 `Seek`. **Chưa nghe thử phát âm thanh thật** từ mã mới: kiểm bằng `media_player.play_media` rồi xem `idle_reason` khi bài hết.
 Chưa đo: định dạng âm thanh nào loa nhận (MP3/WAV/AAC từ TTS và YouTube), có tua được thật, hành vi khi hai nguồn cùng phát.
+
+## Cast từ điện thoại ra loa: loa DLNA ảo
+
+```
+App YouTube / YouTube Music → tube2upnp ─┐
+App DLNA trên điện thoại ────────────────┤→ loa DLNA ảo trong Home Assistant → AirPlay hoặc DLNA («Đường phát») → loa R1
+```
+
+1. **Tuỳ chọn tích hợp → bật «Loa DLNA ảo»** cho từng loa. Loa hiện trong mạng với tên `R1 <khu vực>`; cổng 8021 cho loa thứ nhất, 8022 cho loa kế (đổi được).
+2. **Nút Cast của app YouTube** cần thêm tube2upnp chạy cùng máy chủ (`network_mode: host`), chỉ nhận loa ảo: `RENDERER_INCLUDE=^R1 `, `NAME_TEMPLATE={name}`, `OUTPUT_FORMAT=mp4`, `STATUS_PORT=8019`, `STATUS_BIND=127.0.0.1`. Ví dụ docker-compose đầy đủ và sơ đồ: [README](../README.md#cast-từ-app-youtube-ra-loa).
+3. **Tường lửa máy chủ**, chỉ cho mạng nhà: UDP 1900, TCP 8021–8022, cổng nhận cast và cổng nhạc của tube2upnp. Không mở gì trên router.
+
+Quy tắc: nguồn bấm sau cùng thắng. Home Assistant phát bài khác thì app chuyển sang tạm dừng; bấm phát lại ở app thì nhạc cast quay lại chỗ cũ. AirPlay thẳng từ iPhone
+tới loa (`Phicomm_R1_…`) không đi qua Home Assistant nên vẫn có thể giành loa.

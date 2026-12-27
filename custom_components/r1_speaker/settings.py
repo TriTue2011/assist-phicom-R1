@@ -17,7 +17,8 @@ from .agc import AgcSettings, LimiterSettings
 from .noise_suppress import NoiseSettings
 from .const import ADB_SERVER_LOCAL, CONF_ADB_MODE, CONF_ADB_SERVER, CONF_ADB_TU_DONG, CONF_PHIM_MA, CONF_PHIM_NGUON, DEFAULT_ADB_MODE, DEFAULT_ADB_SERVER, DEFAULT_PHIM_MA, DEFAULT_PHIM_NGUON
 from .const import CONF_KENH, CONF_KENH_KIEU, DEFAULT_KENH_KIEU, KENH_KIEU
-from .const import CONF_AIRPLAY_PORT, CONF_DUONG_PHAT, DEFAULT_AIRPLAY_PORT, DEFAULT_DUONG_PHAT, DUONG_PHAT_GIA_TRI
+from .const import (CONF_AIRPLAY_PORT, CONF_CAST_PROXY, CONF_DUONG_PHAT, CONF_LOA_AO, CONF_LOA_AO_PORT, DEFAULT_AIRPLAY_PORT, DEFAULT_CAST_PROXY,
+                    DEFAULT_DUONG_PHAT, DEFAULT_LOA_AO, DEFAULT_LOA_AO_PORT, DUONG_PHAT_GIA_TRI, LOA_AO_PORT_DAU)
 from .const import (CONF_KDL_BAT, CONF_KDL_GIO, CONF_KDL_NGAY, CONF_KDL_TU_PHUC_HOI, DEFAULT_KDL_BAT, DEFAULT_KDL_GIO,
                     DEFAULT_KDL_NGAY, DEFAULT_KDL_TU_PHUC_HOI, KDL_NGAY_MA)
 from .const import CONF_TTS_SONG_SONG, DEFAULT_TTS_SONG_SONG, CONF_HA_NHAC_XUONG, DEFAULT_HA_NHAC_XUONG, CONF_HA_NHAC_NAC, DEFAULT_HA_NHAC_NAC
@@ -341,3 +342,29 @@ def khoi_dong_lai_ngay(entry: ConfigEntry) -> frozenset[str]:
 def khoi_dong_lai_khi_treo(entry: ConfigEntry) -> bool:
     """NV288: HA được phép khởi động lại loa MỘT lần khi loa «treo» (mạng thông, ứng dụng im). Mặc định TẮT."""
     return conf(entry, CONF_KDL_TU_PHUC_HOI, DEFAULT_KDL_TU_PHUC_HOI) is True
+
+
+def loa_ao(entry: ConfigEntry) -> bool:
+    """Bật loa DLNA ảo cho loa này. Mặc định TẮT."""
+    return conf(entry, CONF_LOA_AO, DEFAULT_LOA_AO) is True
+
+
+def loa_ao_port_dat(entry: ConfigEntry) -> int:
+    """Cổng đã đặt trong tuỳ chọn; 0 = tự chọn."""
+    try:
+        v = int(conf(entry, CONF_LOA_AO_PORT, DEFAULT_LOA_AO_PORT))
+    except (TypeError, ValueError):
+        return DEFAULT_LOA_AO_PORT
+    return v if 0 <= v <= 65535 else DEFAULT_LOA_AO_PORT
+
+
+def loa_ao_port(hass, entry: ConfigEntry) -> int:
+    """Cổng của loa ảo: đã đặt thì dùng, không thì theo thứ tự loa trong tích hợp (8021, 8022…)."""
+    if dat := loa_ao_port_dat(entry):
+        return dat
+    ids = [e.entry_id for e in hass.config_entries.async_entries(entry.domain)]
+    return LOA_AO_PORT_DAU + (ids.index(entry.entry_id) if entry.entry_id in ids else 0)
+
+
+def cast_proxy(entry: ConfigEntry) -> str:
+    return (str(conf(entry, CONF_CAST_PROXY, DEFAULT_CAST_PROXY) or "").strip() or DEFAULT_CAST_PROXY).rstrip("/")

@@ -43,10 +43,11 @@ from .const import (
                     CONF_TALK_SILENCE, CONF_TALK_TAIL, CONF_TALK_THRESHOLD_DB, DEFAULT_HOST,
                     DEFAULT_MIC_LISTEN_PORT, DEFAULT_MIC_PORT, DEFAULT_PLAY_PORT, DEFAULT_PORT, DEFAULT_TALK_PREROLL,
                     DEFAULT_TALK_SILENCE, DEFAULT_TALK_TAIL, DEFAULT_TALK_THRESHOLD_DB, DOMAIN)
-from .settings import (khoi_dong_lai_bat, khoi_dong_lai_gio, khoi_dong_lai_khi_treo, khoi_dong_lai_ngay, airplay_port, duong_phat, tts_song_song_airplay, ha_nhac_xuong, ha_nhac_nac, adb_settings, adb_tu_dong_dong, phim_ma, phim_nguon, DuplexSettings, TalkSettings, agc_settings, conf, limiter_settings, noise_settings, wake_settings, ha_url, mic_address, mic_listen, play_address, speaker_host,
+from .settings import (cast_proxy, loa_ao, loa_ao_port_dat, khoi_dong_lai_bat, khoi_dong_lai_gio, khoi_dong_lai_khi_treo, khoi_dong_lai_ngay, airplay_port, duong_phat, tts_song_song_airplay, ha_nhac_xuong, ha_nhac_nac, adb_settings, adb_tu_dong_dong, phim_ma, phim_nguon, DuplexSettings, TalkSettings, agc_settings, conf, limiter_settings, noise_settings, wake_settings, ha_url, mic_address, mic_listen, play_address, speaker_host,
                        speaker_port, wake_mode, kenh_ten, kenh_kieu)
 from .const import CONF_KENH, CONF_KENH_KIEU, DEFAULT_KENH_KIEU, KENH_KIEU
 from .const import CONF_ADB_MODE, CONF_ADB_SERVER, CONF_ADB_TU_DONG, CONF_PHIM_MA, CONF_PHIM_NGUON, DEFAULT_ADB_MODE, DEFAULT_ADB_SERVER, DEFAULT_PHIM_MA, DEFAULT_PHIM_NGUON
+from .const import CONF_CAST_PROXY, CONF_LOA_AO, CONF_LOA_AO_PORT, DEFAULT_CAST_PROXY, DEFAULT_LOA_AO, DEFAULT_LOA_AO_PORT
 from .const import CONF_AIRPLAY_PORT, CONF_DUONG_PHAT, DEFAULT_AIRPLAY_PORT, DEFAULT_DUONG_PHAT, DUONG_PHAT_GIA_TRI
 from .const import (CONF_KDL_BAT, CONF_KDL_GIO, CONF_KDL_NGAY, CONF_KDL_TU_PHUC_HOI, DEFAULT_KDL_BAT, DEFAULT_KDL_GIO, DEFAULT_KDL_NGAY,
                     DEFAULT_KDL_TU_PHUC_HOI, KDL_NGAY_MA)
@@ -149,6 +150,7 @@ _GOC = {
     CONF_DUONG_PHAT: DEFAULT_DUONG_PHAT, CONF_AIRPLAY_PORT: DEFAULT_AIRPLAY_PORT,
     CONF_TTS_SONG_SONG: DEFAULT_TTS_SONG_SONG, CONF_HA_NHAC_XUONG: DEFAULT_HA_NHAC_XUONG,
     CONF_HA_NHAC_NAC: DEFAULT_HA_NHAC_NAC,
+    CONF_LOA_AO: DEFAULT_LOA_AO, CONF_LOA_AO_PORT: DEFAULT_LOA_AO_PORT, CONF_CAST_PROXY: DEFAULT_CAST_PROXY,
     CONF_KDL_BAT: DEFAULT_KDL_BAT, CONF_KDL_GIO: DEFAULT_KDL_GIO, CONF_KDL_NGAY: list(DEFAULT_KDL_NGAY),
     CONF_KDL_TU_PHUC_HOI: DEFAULT_KDL_TU_PHUC_HOI,
     CONF_DSP_DONG_CO: DEFAULT_DSP_DONG_CO, CONF_DUPLEX_AEC: DEFAULT_DUPLEX_AEC,
@@ -256,6 +258,9 @@ class R1OptionsFlow(OptionsFlowWithReload):
                                 CONF_TTS_SONG_SONG: user_input.get(CONF_TTS_SONG_SONG, DEFAULT_TTS_SONG_SONG),
                                 CONF_HA_NHAC_XUONG: user_input.get(CONF_HA_NHAC_XUONG, DEFAULT_HA_NHAC_XUONG),
                                 CONF_HA_NHAC_NAC: user_input.get(CONF_HA_NHAC_NAC, DEFAULT_HA_NHAC_NAC),
+                                CONF_LOA_AO: user_input.get(CONF_LOA_AO, DEFAULT_LOA_AO),
+                                CONF_LOA_AO_PORT: user_input.get(CONF_LOA_AO_PORT, DEFAULT_LOA_AO_PORT),
+                                CONF_CAST_PROXY: (user_input.get(CONF_CAST_PROXY) or DEFAULT_CAST_PROXY).strip().rstrip("/"),
                                 CONF_KDL_BAT: user_input.get(CONF_KDL_BAT, DEFAULT_KDL_BAT),
                                 CONF_KDL_GIO: _gio_hhmm(user_input.get(CONF_KDL_GIO)),
                                 CONF_KDL_NGAY: [m for m in KDL_NGAY_MA if m in user_input.get(CONF_KDL_NGAY, DEFAULT_KDL_NGAY)],
@@ -283,6 +288,9 @@ class R1OptionsFlow(OptionsFlowWithReload):
             vol.Optional(CONF_TTS_SONG_SONG, default=v.get(CONF_TTS_SONG_SONG, tts_song_song_airplay(entry))): bool,
             vol.Optional(CONF_HA_NHAC_XUONG, default=v.get(CONF_HA_NHAC_XUONG, ha_nhac_xuong(entry))): bool,
             vol.Optional(CONF_HA_NHAC_NAC, default=v.get(CONF_HA_NHAC_NAC, ha_nhac_nac(entry))): vol.All(int, vol.Range(min=1, max=14)),
+            vol.Optional(CONF_LOA_AO, default=v.get(CONF_LOA_AO, loa_ao(entry))): bool,
+            vol.Optional(CONF_LOA_AO_PORT, default=v.get(CONF_LOA_AO_PORT, loa_ao_port_dat(entry))): vol.All(int, vol.Range(min=0, max=65535)),
+            vol.Optional(CONF_CAST_PROXY, default=v.get(CONF_CAST_PROXY, cast_proxy(entry))): str,
             vol.Optional(CONF_KDL_BAT, default=v.get(CONF_KDL_BAT, khoi_dong_lai_bat(entry))): bool,
             vol.Optional(CONF_KDL_GIO, default=v.get(CONF_KDL_GIO, khoi_dong_lai_gio(entry).strftime("%H:%M:%S"))): selector.TimeSelector(),
             vol.Optional(CONF_KDL_NGAY, default=v.get(CONF_KDL_NGAY, [m for m in KDL_NGAY_MA if m in khoi_dong_lai_ngay(entry)])):

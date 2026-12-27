@@ -272,6 +272,16 @@ CONF_AIRPLAY_PORT = "airplay_port"
 DEFAULT_AIRPLAY_PORT = 5012
 #: AirPlay: từ lúc gửi lệnh tới lúc có gói tiếng đầu tiên, tối đa ngần này giây (bắt tay RTSP + ffmpeg mở nguồn). Quá hạn = coi là không bắt đầu được.
 AIRPLAY_BAT_DAU_TOI_DA = 10.0
+#: Loa DLNA ẢO (``loa_ao.py``): app YouTube (qua tube2upnp) và app DLNA gửi nhạc vào Home Assistant, Home Assistant phát ra loa. Mặc định TẮT.
+CONF_LOA_AO = "loa_ao"
+DEFAULT_LOA_AO = False
+#: Cổng HTTP của loa ảo; 0 = tự chọn: ``LOA_AO_PORT_DAU`` cho loa thứ nhất, +1 cho loa kế.
+CONF_LOA_AO_PORT = "loa_ao_port"
+DEFAULT_LOA_AO_PORT = 0
+LOA_AO_PORT_DAU = 8021
+#: Trang trạng thái của tube2upnp (cùng máy chủ): để nút Bài kế / Bài trước trên thẻ điều khiển nhạc đang cast.
+CONF_CAST_PROXY = "cast_proxy"
+DEFAULT_CAST_PROXY = "http://127.0.0.1:8019"
 #: Trống = không dùng adb-server, nối thẳng tới IP của loa (cổng 5555). Chỉ điền khi thật sự có adb-server (chế độ server/auto).
 DEFAULT_ADB_SERVER = ""
 #: Địa chỉ dùng khi người dùng CHỌN chế độ «server» mà để trống ô địa chỉ.

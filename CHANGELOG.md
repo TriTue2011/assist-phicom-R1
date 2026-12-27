@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+- **Loa DLNA ảo (`loa_ao.py`, tuỳ chọn `loa_ao`, mặc định TẮT)**: mỗi loa R1 thành một thiết bị trong mạng nhà («R1 Phòng khách»). App DLNA, hoặc app YouTube qua [tube2upnp](https://github.com/deaksa/tube2upnp), gửi nhạc vào Home Assistant; Home Assistant phát ra loa bằng AirPlay hoặc DLNA theo «Đường phát». Chỉ Home Assistant nói chuyện với loa nên hết cảnh hai nguồn giành nhau làm trình phát của loa khởi động lại. Nguồn bấm sau cùng thắng; tin báo đọc xong thì nhạc cast phát tiếp.
+- README: hướng dẫn «Cast từ app YouTube ra loa» gồm sơ đồ, ví dụ docker-compose cho tube2upnp và cách xử lý khi app YouTube hiện trùng tên loa.
+- Thuộc tính `nguon_ngoai` (`youtube_cast` / `dlna`) khi loa đang phát nhạc từ điện thoại; Bài kế / Bài trước điều khiển app YouTube.
+- Tuỳ chọn mới: `loa_ao_port` (0 = tự chọn 8021, 8022…) và `cast_proxy` (trang trạng thái tube2upnp).
 - **Tên bài, ca sĩ và ảnh bìa trên thẻ của loa (`media_player.py`)**: đọc `extra.title`, `extra.metadata.artist`, `extra.thumb` của `play_media`. Trước đây loa chỉ có tên bài, chưa có ảnh.
 - **Sửa: chọn bài từ Nguồn phương tiện TriTue YouTube thì tên hiện «Home Assistant»**: lấy tên/ảnh mà nguồn trả kèm (tritue_youtube_player 0.28.12 trở lên), và khai URL luồng đã giải để tích hợp YouTube nhận ra bài của mình (tự chuyển bài, Dừng).
 - Nhạc phát lại sau tin báo giữ nguyên tên và ảnh.
