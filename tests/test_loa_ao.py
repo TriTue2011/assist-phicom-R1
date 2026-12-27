@@ -7,21 +7,19 @@ import socket
 from unittest import mock
 
 import pytest
-from aiohttp import web
 from async_upnp_client.aiohttp import AiohttpSessionRequester
 from async_upnp_client.client_factory import UpnpFactory
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.r1_speaker import loa_ao
+from custom_components.r1_speaker import loa_ao, may_chu, nguon_ngoai
 from custom_components.r1_speaker import media_player as r1_mp
 from custom_components.r1_speaker.const import DOMAIN
 
 from .test_airplay_song_song import LOA, Nguon, _nhanh_hon, dmr, nguon, raop  # noqa: F401 — fixture dùng chung
 
-YT = "http://127.0.0.1:8018/stream/" + "a" * 32 + ".m4a"
-YT2 = "http://127.0.0.1:8018/stream/" + "b" * 32 + ".m4a"
+YT = "http://192.168.1.50:8200/nhac/a.m4a"
+YT2 = "http://192.168.1.50:8200/nhac/b.m4a"
 HA_BAI = "http://stream.example/ha.mp3"
 DIDL = ('<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" '
         'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1">'
@@ -37,7 +35,7 @@ def cong_trong() -> int:
 
 
 class App:
-    """Bộ điều khiển DLNA (đóng vai tube2upnp / app điện thoại)."""
+    """Bộ điều khiển DLNA (app trên điện thoại)."""
 
     def __init__(self, dev):
         self.dev = dev
@@ -82,8 +80,8 @@ def _khong_ssdp():
     async def bo_qua(self):
         return None
 
-    with (mock.patch.object(loa_ao.MayChu, "_async_start_ssdp", new=bo_qua),
-          mock.patch.object(loa_ao.network, "async_get_source_ip", new=mock.AsyncMock(return_value="127.0.0.1"))):
+    with (mock.patch.object(may_chu.MayChu, "_async_start_ssdp", new=bo_qua),
+          mock.patch.object(nguon_ngoai.network, "async_get_source_ip", new=mock.AsyncMock(return_value="127.0.0.1"))):
         yield
 
 
@@ -103,7 +101,7 @@ async def _nut(hass, lenh, **kw):
 async def test_mac_dinh_tat_thi_khong_mo_cong(hass, r1, raop):  # noqa: F811
     from .test_r1 import _them
     await _them(hass, r1)
-    assert _loa(hass)._loa_ao is None
+    assert _loa(hass)._nguon_ngoai == []
 
 
 async def test_cast_ra_airplay_co_ten_anh_va_nut(hass, r1, raop, dmr, nguon):  # noqa: F811
@@ -113,10 +111,10 @@ async def test_cast_ra_airplay_co_ten_anh_va_nut(hass, r1, raop, dmr, nguon):  #
     nguon.so_goi[YT] = 4000
     await app.phat()
     a = hass.states.get(LOA)
-    assert a.state == "playing" and a.attributes["duong_phat"] == "airplay" and a.attributes["nguon_ngoai"] == "youtube_cast"
+    assert a.state == "playing" and a.attributes["duong_phat"] == "airplay" and a.attributes["nguon_ngoai"] == "dlna"
     assert a.attributes["media_title"] == 'Nguyệt Lão & 《财神爷》 | "Vietsub"' and a.attributes["media_artist"] == "Lâm Vị Hy"
     assert _loa(hass).media_image_url == "https://img.example/a.jpg"
-    assert a.attributes["supported_features"] & 48 == 48                   # Bài kế / Bài trước
+    assert a.attributes["supported_features"] & 48 == 0                    # app DLNA không cho loa chuyển bài
     vt = await app.goi("GetPositionInfo")
     assert vt["TrackURI"] == YT and vt["TrackDuration"] == "0:03:20" and "Lâm Vị Hy" in vt["TrackMetaData"]
     assert dmr.called("SetAVTransportURI") == []                          # đúng «Đường phát»: không đụng DLNA của loa
@@ -155,7 +153,7 @@ async def test_ha_phat_thi_cast_nhuong_va_khong_dung_nham_nhac_ha(hass, r1, raop
     await app.phat()
     await app.goi("Seek", Unit="REL_TIME", Target="0:01:40")
     await _ha_phat(hass)
-    assert await app.tt() == "PAUSED_PLAYBACK"                            # KHÔNG phải STOPPED: tube2upnp không được sang bài kế
+    assert await app.tt() == "PAUSED_PLAYBACK"                            # KHÔNG phải STOPPED: app không được sang bài kế
     assert 100 <= loa_ao.giay((await app.goi("GetPositionInfo"))["RelTime"]) < 110
     a = hass.states.get(LOA).attributes
     assert a["media_content_id"] == HA_BAI and "nguon_ngoai" not in a
@@ -197,32 +195,6 @@ async def test_cast_go_loa_khoi_phien_youtube_truoc_khi_phat(hass, r1, raop, ngu
     assert thu_tu == [({"entry_id": yt.entry_id, "entity_id": [LOA]}, [])]  # chỉ loa này, và TRƯỚC khi mở luồng
 
 
-async def test_bai_ke_tren_the_goi_tube2upnp(hass, r1, raop, nguon):  # noqa: F811
-    thay = []
-
-    async def nhan(req):
-        if req.headers.get("X-Tube2upnp") != "1":            # như tube2upnp thật (csrfOk)
-            return web.json_response({"error": "Cross-site request refused"}, status=403)
-        thay.append((req.path, await req.json()))
-        return web.json_response({"ok": True}, status=200 if len(thay) < 3 else 409)
-    proxy = web.Application()
-    proxy.router.add_post("/api/renderers/{id}/control", nhan)
-    chay = web.AppRunner(proxy)
-    await chay.setup()
-    cong = cong_trong()
-    await web.TCPSite(chay, "127.0.0.1", cong).start()
-    _, app = await _dung(hass, r1, raop, cast_proxy=f"http://127.0.0.1:{cong}/")
-    nguon.so_goi[YT] = 4000
-    await app.phat()
-    await _nut(hass, "media_next_track")
-    await _nut(hass, "media_previous_track")
-    duong = f"/api/renderers/{_loa(hass)._loa_ao.udn}/control"
-    assert thay == [(duong, {"action": "next"}), (duong, {"action": "previous"})]
-    with pytest.raises(HomeAssistantError):
-        await _nut(hass, "media_next_track")
-    await chay.cleanup()
-
-
 async def test_tin_bao_khi_dang_cast(hass, r1, raop, nguon):  # noqa: F811
     _, app = await _dung(hass, r1, raop)
     tin = "http://stream.example/tin.mp3"
@@ -236,7 +208,7 @@ async def test_tin_bao_khi_dang_cast(hass, r1, raop, nguon):  # noqa: F811
             await asyncio.sleep(0.05)
     assert set(thay) <= {"PAUSED_PLAYBACK", "PLAYING"} and "PAUSED_PLAYBACK" in thay, thay
     await app.cho("PLAYING")
-    assert hass.states.get(LOA).attributes["nguon_ngoai"] == "youtube_cast"
+    assert hass.states.get(LOA).attributes["nguon_ngoai"] == "dlna"
     assert hass.states.get(LOA).attributes["media_artist"] == "Lâm Vị Hy"
 
 
@@ -272,7 +244,7 @@ async def test_tu_choi_dia_chi_la_va_ngoai_mang_nha(hass, r1, raop):  # noqa: F8
     _, app = await _dung(hass, r1, raop)
     with pytest.raises(UpnpError):
         await app.goi("SetAVTransportURI", CurrentURI="file:///etc/passwd", CurrentURIMetaData="")
-    tl = await loa_ao._chi_mang_nha(mock.Mock(remote="8.8.8.8"), mock.AsyncMock())
+    tl = await may_chu.chi_mang_nha(mock.Mock(remote="8.8.8.8"), mock.AsyncMock())
     assert tl.status == 403
 
 

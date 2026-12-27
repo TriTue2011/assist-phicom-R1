@@ -101,93 +101,70 @@ Loa gọi ngược về Home Assistant ở **cổng 18765** (mỗi loa thêm m�
 - **Home Assistant chạy bằng Docker:** dùng `network_mode: host`, hoặc công bố cổng trong compose (`ports: - "18765:18765"`). Docker **tự mở** cổng khi công bố, **không cần** thêm luật `ufw`.
 - Home Assistant OS / Supervised: không cần làm gì thêm.
 
-## Cast từ app YouTube ra loa
+## Cast từ điện thoại ra loa
 
-Bấm nút **Cast** trong app YouTube trên điện thoại là nhạc ra loa R1. App YouTube không nói chuyện được với loa, nên cần thêm [tube2upnp](https://github.com/deaksa/tube2upnp) chạy cùng máy với Home Assistant. tube2upnp gửi nhạc vào **loa DLNA ảo** của tích hợp, rồi Home Assistant phát ra loa.
+Bấm nút **Cast** trong app YouTube hoặc YouTube Music là nhạc ra loa R1. App DLNA (BubbleUPnP…) cũng phát ra loa được. Không cần chạy thêm phần mềm nhận cast nào.
 
 ```mermaid
 flowchart LR
     subgraph DT["Điện thoại (cùng mạng nhà)"]
-        YT["App YouTube<br/>nút Cast"]
+        YT["App YouTube, YouTube Music<br/>nút Cast"]
         DL["App DLNA"]
     end
 
-    subgraph MC["Máy chủ (Docker, network_mode: host)"]
-        T2U["tube2upnp<br/>mỗi loa một cổng: 3010, 3011…<br/>cổng nhạc 8018"]
-        subgraph HA["Home Assistant + r1_speaker"]
-            A1["Loa ảo «R1 Phòng khách»<br/>cổng 8021"]
-            A2["Loa ảo «R1 Phòng ngủ»<br/>cổng 8022"]
-            P1["media_player loa 1"]
-            P2["media_player loa 2"]
-        end
+    subgraph HA["Home Assistant"]
+        C["Nhận Cast YouTube<br/>cổng 8031, 8032…"]
+        A["Loa DLNA ảo<br/>cổng 8021, 8022…"]
+        P["media_player của loa"]
     end
 
-    NET["YouTube"]
-    R1["Loa R1 phòng khách"]
-    R2["Loa R1 phòng ngủ"]
+    TT["TriTue YouTube Player"]
+    R1["Loa R1"]
 
-    YT -- "Cast (DIAL)" --> T2U
-    NET -- "tải nhạc" --> T2U
-    T2U -- "DLNA" --> A1 & A2
-    DL -- "DLNA" --> A1 & A2
-    A1 --> P1
-    A2 --> P2
-    P1 -- "AirPlay hoặc DLNA<br/>(«Đường phát»)" --> R1
-    P2 -- "AirPlay hoặc DLNA<br/>(«Đường phát»)" --> R2
+    YT -- "Cast" --> C
+    DL -- "DLNA" --> A
+    C -- "xin luồng nhạc của bài" --> TT
+    C --> P
+    A --> P
+    P -- "AirPlay hoặc DLNA<br/>(«Đường phát»)" --> R1
 ```
 
-Chỉ Home Assistant nói chuyện với loa, vì loa chỉ chịu một nguồn phát. Nguồn bấm sau cùng thắng: Home Assistant phát bài khác thì app YouTube chuyển sang tạm dừng.
+Chỉ Home Assistant nói chuyện với loa, vì loa chỉ chịu một nguồn phát. Nguồn bấm sau cùng thắng: Home Assistant phát bài khác thì app trên điện thoại chuyển sang tạm dừng.
 
-**Bước 1. Bật loa ảo.** Gán **khu vực** cho từng loa trong Home Assistant, rồi vào **Cài đặt → Thiết bị & dịch vụ → Phicomm R1 Speaker → Cấu hình** → bật **«Loa DLNA ảo»**. Loa hiện trong mạng với tên `R1 <khu vực>`. Chưa gán khu vực thì tên là `Phicomm R1`: các loa trùng tên nhau và bộ lọc `^R1 ` bên dưới bỏ qua chúng.
+**Bước 1. Cài TriTue YouTube Player** (chỉ cần cho Cast YouTube): tích hợp **0.28.14** và add-on **0.9.10** trở lên, theo [hướng dẫn của kho đó](https://github.com/TriTue2011/youtube). Loa lấy nhạc qua đây.
 
-**Bước 2. Chạy tube2upnp.** Thêm vào `docker-compose.yaml`, đổi `ADVERTISE_IP` thành IP máy chủ của bạn:
+**Bước 2. Bật trong tuỳ chọn của loa.** Gán **khu vực** cho từng loa, rồi vào **Cài đặt → Thiết bị & dịch vụ → Phicomm R1 Speaker → Cấu hình**:
 
-```yaml
-services:
-  tube2upnp:
-    # Bản fork có vá lỗi gọi YouTube dồn dập khi mất Internet
-    build: https://github.com/mkbyme/tube2upnp.git#d98fd3abca4c7f4d1a3e1d8057b6cd94e0f87936
-    image: tube2upnp:d98fd3a         # tên image tạo ra tại máy bạn, không có sẵn để docker pull
-    container_name: tube2upnp
-    restart: unless-stopped
-    network_mode: host               # dò tìm thiết bị cần multicast của mạng nhà
-    volumes:
-      - ./tube2upnp:/data            # nhớ cổng của từng loa: đừng xoá
-    environment:
-      TZ: "Asia/Ho_Chi_Minh"
-      ADVERTISE_IP: "192.168.1.10"   # IP máy chủ trong mạng nhà
-      RENDERER_INCLUDE: "^R1 "       # chỉ nhận loa ảo, không nhận loa gốc Phicomm_R1_xxxx
-      NAME_TEMPLATE: "{name}"
-      RECEIVER_BASE_PORT: "3010"     # mỗi loa một cổng: 3010, 3011…
-      MEDIA_PORT: "8018"
-      STATUS_PORT: "8019"            # trùng ô «Địa chỉ trang trạng thái tube2upnp» của tích hợp
-      STATUS_BIND: "127.0.0.1"
-      OUTPUT_FORMAT: "mp4"
-      CACHE_MB: "1024"
-      HISTORY: "false"
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-```
+| Mục | Dùng cho |
+|---|---|
+| **Nhận Cast từ app YouTube và YouTube Music** | Nút Cast của hai app này |
+| **Loa DLNA ảo** | App DLNA trên điện thoại |
 
-```bash
-mkdir -p tube2upnp && sudo chown 1000:1000 tube2upnp   # container chạy bằng người dùng 1000
-docker compose up -d --build tube2upnp
-```
+Loa hiện trên điện thoại với tên `R1 <khu vực>`. Chưa gán khu vực thì tên là `Phicomm R1`, nhiều loa sẽ trùng tên nhau. Đổi khu vực thì nạp lại tích hợp để tên mới có hiệu lực.
 
-**Bước 3. Mở tường lửa máy chủ, chỉ cho mạng nhà** (ví dụ cho hai loa; đổi `192.168.1.0/24` cho đúng mạng của bạn). Không mở gì trên router.
+**Bước 3. Mở tường lửa máy chủ, chỉ cho mạng nhà** (ví dụ cho hai loa; đổi `192.168.1.0/24` cho đúng mạng của bạn). Home Assistant OS không cần bước này. Không mở gì trên router.
 
 ```bash
 sudo ufw allow from 192.168.1.0/24 to any port 1900 proto udp        # dò tìm thiết bị
-sudo ufw allow from 192.168.1.0/24 to any port 3010:3011 proto tcp   # nhận Cast
-sudo ufw allow from 192.168.1.0/24 to any port 8018 proto tcp        # luồng nhạc
+sudo ufw allow from 192.168.1.0/24 to any port 8031:8032 proto tcp   # nhận Cast YouTube
 sudo ufw allow from 192.168.1.0/24 to any port 8021:8022 proto tcp   # loa DLNA ảo
 ```
 
+Home Assistant chạy bằng Docker thì phải dùng `network_mode: host`, nếu không điện thoại không tìm thấy loa.
+
 **Bước 4. Kiểm:** mở app YouTube, bấm nút Cast, chọn `R1 <khu vực>`.
 
-> **Hai loa hiện trùng tên trong app YouTube?** App nhớ tên cũ của từng cổng, hay gặp sau khi xoá thư mục `tube2upnp` hoặc đổi khu vực của loa. Trên Android: **Cài đặt → Ứng dụng → YouTube → Buộc dừng → Xoá bộ nhớ đệm** (không cần xoá dữ liệu), rồi mở lại app.
+| Thấy | Làm |
+|---|---|
+| Không có loa trong danh sách Cast | Điện thoại phải cùng mạng với Home Assistant (không phải WiFi khách); kiểm cổng 1900/udp và 8031 |
+| Chọn loa rồi app báo không kết nối được | Xem nhật ký Home Assistant, dòng `Cast YouTube` ghi lý do |
+| Phát được nhưng không có tên bài, ảnh | Cập nhật add-on YouTube Player lên 0.9.10 |
+| Hai loa trùng tên, hoặc hiện tên cũ | App nhớ tên cũ. Android: **Cài đặt → Ứng dụng → YouTube → Buộc dừng → Xoá bộ nhớ đệm** (không cần xoá dữ liệu) |
+| Đang dùng được thì hỏng với mọi bài | YouTube có thể vừa đổi giao thức: cập nhật tích hợp, hoặc xem [cách vá](docs/PHAT-RA-LOA.md#khi-youtube-đổi-giao-thức-cast) |
 
-Chi tiết về đường phát: [docs/PHAT-RA-LOA.md](docs/PHAT-RA-LOA.md#cast-từ-điện-thoại-ra-loa-loa-dlna-ảo).
+App chỉ có Google Cast (Spotify, Netflix…) không cast ra loa này được.
+
+Chi tiết: [docs/PHAT-RA-LOA.md](docs/PHAT-RA-LOA.md#cast-từ-điện-thoại-ra-loa).
 
 ## Sửa lỗi
 
@@ -225,7 +202,7 @@ Chi tiết: [mục 11 (gỡ rối)](#11-gỡ-rối), [docs/CAI-UNG-DUNG.md](docs
 
 ## Mục lục
 
-Cài đặt nhanh, [Cast từ app YouTube](#cast-từ-app-youtube-ra-loa), Sửa lỗi, Hạn chế bị tấn công qua ADB ở trên · [4. WiFi cho loa](#4-kết-nối-wifi-cho-loa-mới-hoặc-vừa-reset) · [5. Đèn](#5-đèn) · [6. Ứng dụng trên loa](#6-ứng-dụng-trên-loa-cài-từ-ha) ·
+Cài đặt nhanh, [Cast từ điện thoại](#cast-từ-điện-thoại-ra-loa), Sửa lỗi, Hạn chế bị tấn công qua ADB ở trên · [4. WiFi cho loa](#4-kết-nối-wifi-cho-loa-mới-hoặc-vừa-reset) · [5. Đèn](#5-đèn) · [6. Ứng dụng trên loa](#6-ứng-dụng-trên-loa-cài-từ-ha) ·
 [7. Thông tin hệ thống](#7-thông-tin-hệ-thống-của-loa) · [8. Nút giữa](#8-nút-giữa) · [9. Mic về HA](#9-nối-mic-loa-về-ha) · [10. Từ đánh thức](#10-từ-đánh-thức-và-chỉnh-mic) ·
 [11. Gỡ rối](#11-gỡ-rối) · [12. Quyền riêng tư và bảo mật](#12-quyền-riêng-tư-và-bảo-mật) · [13. Phát triển và kiểm thử](#13-phát-triển-và-kiểm-thử)
 

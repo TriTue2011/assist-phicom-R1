@@ -170,16 +170,38 @@ Loa trả lời SSDP unicast, công bố `MediaRenderer:1` (Platinum UPnP 1.0.4,
 `Seek`. **Chưa nghe thử phát âm thanh thật** từ mã mới: kiểm bằng `media_player.play_media` rồi xem `idle_reason` khi bài hết.
 Chưa đo: định dạng âm thanh nào loa nhận (MP3/WAV/AAC từ TTS và YouTube), có tua được thật, hành vi khi hai nguồn cùng phát.
 
-## Cast từ điện thoại ra loa: loa DLNA ảo
+## Cast từ điện thoại ra loa
 
 ```
-App YouTube / YouTube Music → tube2upnp ─┐
-App DLNA trên điện thoại ────────────────┤→ loa DLNA ảo trong Home Assistant → AirPlay hoặc DLNA («Đường phát») → loa R1
+App YouTube / YouTube Music ─ Cast ─→ cast_youtube/ ─┐
+App DLNA ──────────────────── DLNA ─→ loa_ao.py ─────┤→ nguon_ngoai.py → R1Player → AirPlay hoặc DLNA («Đường phát») → loa R1
 ```
 
-1. **Tuỳ chọn tích hợp → bật «Loa DLNA ảo»** cho từng loa. Loa hiện trong mạng với tên `R1 <khu vực>`; cổng 8021 cho loa thứ nhất, 8022 cho loa kế (đổi được).
-2. **Nút Cast của app YouTube** cần thêm tube2upnp chạy cùng máy chủ (`network_mode: host`), chỉ nhận loa ảo: `RENDERER_INCLUDE=^R1 `, `NAME_TEMPLATE={name}`, `OUTPUT_FORMAT=mp4`, `STATUS_PORT=8019`, `STATUS_BIND=127.0.0.1`. Ví dụ docker-compose đầy đủ và sơ đồ: [README](../README.md#cast-từ-app-youtube-ra-loa).
-3. **Tường lửa máy chủ**, chỉ cho mạng nhà: UDP 1900, TCP 8021–8022, cổng nhận cast và cổng nhạc của tube2upnp. Không mở gì trên router.
+Cách bật, cổng và tường lửa: [README](../README.md#cast-từ-điện-thoại-ra-loa).
 
-Quy tắc: nguồn bấm sau cùng thắng. Home Assistant phát bài khác thì app chuyển sang tạm dừng; bấm phát lại ở app thì nhạc cast quay lại chỗ cũ. AirPlay thẳng từ iPhone
-tới loa (`Phicomm_R1_…`) không đi qua Home Assistant nên vẫn có thể giành loa.
+**Giành và nhường loa** (`nguon_ngoai.py`, chung cho hai đường): nguồn bấm sau cùng thắng. Home Assistant phát bài khác thì app chuyển sang tạm dừng; bấm phát lại ở app thì nhạc cast quay lại chỗ cũ. Tin báo đọc xong thì nhạc cast phát tiếp. Điện thoại bấm Ngắt thì nhạc cast dừng; điện thoại tự rời mạng thì nhạc phát tiếp. AirPlay thẳng từ iPhone tới loa không đi qua Home Assistant nên không theo quy tắc này.
+
+**Luồng nhạc** lấy từ action `tritue_youtube_player.get_stream`. Tích hợp này không chạy yt-dlp.
+
+**Tài nguyên:**
+
+- Rảnh: mỗi loa chỉ có một máy chủ HTTP nhỏ nằm chờ, không có kết nối nào tới YouTube.
+- Khi có người cast: hai tác vụ nền cho một loa. Phiên đóng sau 2 phút không phát mà không còn điện thoại nào nối, hoặc 30 phút không phát dù điện thoại còn nối.
+- Không hỏi vòng: chỉ báo app khi trạng thái loa đổi, các lần đổi dồn dập được gộp lại. Mất mạng thì chờ lâu dần, quá 2 phút thì đóng phiên.
+- Nhớ tối đa 4 luồng và 20 bài đã nghe; 5 bài hỏng liên tiếp thì dừng.
+
+### Khi YouTube đổi giao thức Cast
+
+Giao thức này không được YouTube công bố và thỉnh thoảng đổi. Mọi chỗ khác với giao thức gốc nằm trong **một tệp**: `cast_youtube/ban_va.py`, mỗi bản vá một lớp, ghi triệu chứng và ngày thấy.
+
+1. Chạy `python tools/thu_cast_youtube.py` (chỉ cần `aiohttp`). Công cụ đóng cả vai loa lẫn vai điện thoại với máy chủ YouTube thật và in ĐẠT / HỎNG từng bước.
+2. Bước nào hỏng thì sửa lớp tương ứng, hoặc thêm lớp `Va…` ghi đè đúng hàm đó của `GiaoThucGoc` rồi thêm vào danh sách cha của `GiaoThuc`.
+3. Chạy lại công cụ, rồi `pytest tests/test_cast_youtube.py`.
+
+| Bản vá đang có | Thiếu nó thì |
+|---|---|
+| `VaBiMatManHinh` | YouTube từ chối ghép loa (HTTP 403); YouTube Music đứng ở 0:00 |
+| `VaMusicKhaiNhamApp` | YouTube Music vào nhầm phiên của app YouTube |
+| `VaBaiTuPhatDoiCho` | Hết danh sách thì im, không tự phát tiếp |
+
+Phần giao thức gốc viết lại bằng Python theo thư viện [yt-cast-receiver](https://github.com/patrickkfkan/yt-cast-receiver) (MIT). Các chỗ YouTube đổi được biết nhờ dự án [tube2upnp](https://github.com/deaksa/tube2upnp).

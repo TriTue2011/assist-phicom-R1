@@ -17,7 +17,7 @@ from .agc import AgcSettings, LimiterSettings
 from .noise_suppress import NoiseSettings
 from .const import ADB_SERVER_LOCAL, CONF_ADB_MODE, CONF_ADB_SERVER, CONF_ADB_TU_DONG, CONF_PHIM_MA, CONF_PHIM_NGUON, DEFAULT_ADB_MODE, DEFAULT_ADB_SERVER, DEFAULT_PHIM_MA, DEFAULT_PHIM_NGUON
 from .const import CONF_KENH, CONF_KENH_KIEU, DEFAULT_KENH_KIEU, KENH_KIEU
-from .const import (CONF_AIRPLAY_PORT, CONF_CAST_PROXY, CONF_DUONG_PHAT, CONF_LOA_AO, CONF_LOA_AO_PORT, DEFAULT_AIRPLAY_PORT, DEFAULT_CAST_PROXY,
+from .const import (CONF_AIRPLAY_PORT, CONF_CAST_YOUTUBE, CONF_CAST_YOUTUBE_PORT, CONF_DUONG_PHAT, CONF_LOA_AO, CONF_LOA_AO_PORT, DEFAULT_AIRPLAY_PORT, CAST_YOUTUBE_PORT_DAU, DEFAULT_CAST_YOUTUBE, DEFAULT_CAST_YOUTUBE_PORT,
                     DEFAULT_DUONG_PHAT, DEFAULT_LOA_AO, DEFAULT_LOA_AO_PORT, DUONG_PHAT_GIA_TRI, LOA_AO_PORT_DAU)
 from .const import (CONF_KDL_BAT, CONF_KDL_GIO, CONF_KDL_NGAY, CONF_KDL_TU_PHUC_HOI, DEFAULT_KDL_BAT, DEFAULT_KDL_GIO,
                     DEFAULT_KDL_NGAY, DEFAULT_KDL_TU_PHUC_HOI, KDL_NGAY_MA)
@@ -349,22 +349,39 @@ def loa_ao(entry: ConfigEntry) -> bool:
     return conf(entry, CONF_LOA_AO, DEFAULT_LOA_AO) is True
 
 
-def loa_ao_port_dat(entry: ConfigEntry) -> int:
+def cast_youtube(entry: ConfigEntry) -> bool:
+    """Nhận Cast từ app YouTube cho loa này. Mặc định TẮT."""
+    return conf(entry, CONF_CAST_YOUTUBE, DEFAULT_CAST_YOUTUBE) is True
+
+
+def _cong_dat(entry: ConfigEntry, khoa: str, mac_dinh: int) -> int:
     """Cổng đã đặt trong tuỳ chọn; 0 = tự chọn."""
     try:
-        v = int(conf(entry, CONF_LOA_AO_PORT, DEFAULT_LOA_AO_PORT))
+        v = int(conf(entry, khoa, mac_dinh))
     except (TypeError, ValueError):
-        return DEFAULT_LOA_AO_PORT
-    return v if 0 <= v <= 65535 else DEFAULT_LOA_AO_PORT
+        return mac_dinh
+    return v if 0 <= v <= 65535 else mac_dinh
+
+
+def _cong_theo_loa(hass, entry: ConfigEntry, dat: int, dau: int) -> int:
+    """Đã đặt thì dùng, không thì theo thứ tự loa trong tích hợp (loa thứ nhất ``dau``, loa kế ``dau`` + 1…)."""
+    if dat:
+        return dat
+    ids = [e.entry_id for e in hass.config_entries.async_entries(entry.domain)]
+    return dau + (ids.index(entry.entry_id) if entry.entry_id in ids else 0)
+
+
+def loa_ao_port_dat(entry: ConfigEntry) -> int:
+    return _cong_dat(entry, CONF_LOA_AO_PORT, DEFAULT_LOA_AO_PORT)
 
 
 def loa_ao_port(hass, entry: ConfigEntry) -> int:
-    """Cổng của loa ảo: đã đặt thì dùng, không thì theo thứ tự loa trong tích hợp (8021, 8022…)."""
-    if dat := loa_ao_port_dat(entry):
-        return dat
-    ids = [e.entry_id for e in hass.config_entries.async_entries(entry.domain)]
-    return LOA_AO_PORT_DAU + (ids.index(entry.entry_id) if entry.entry_id in ids else 0)
+    return _cong_theo_loa(hass, entry, loa_ao_port_dat(entry), LOA_AO_PORT_DAU)
 
 
-def cast_proxy(entry: ConfigEntry) -> str:
-    return (str(conf(entry, CONF_CAST_PROXY, DEFAULT_CAST_PROXY) or "").strip() or DEFAULT_CAST_PROXY).rstrip("/")
+def cast_youtube_port_dat(entry: ConfigEntry) -> int:
+    return _cong_dat(entry, CONF_CAST_YOUTUBE_PORT, DEFAULT_CAST_YOUTUBE_PORT)
+
+
+def cast_youtube_port(hass, entry: ConfigEntry) -> int:
+    return _cong_theo_loa(hass, entry, cast_youtube_port_dat(entry), CAST_YOUTUBE_PORT_DAU)
