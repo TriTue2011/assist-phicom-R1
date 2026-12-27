@@ -16,7 +16,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.r1_speaker import may_chu, nguon_ngoai
+from custom_components.r1_speaker import airplay, may_chu, nguon_ngoai
 from custom_components.r1_speaker import media_player as r1_mp
 from custom_components.r1_speaker.cast_youtube import ban_va, bo_nhan, giao_thuc, phien
 from custom_components.r1_speaker.cast_youtube.hang_doi import HangDoi
@@ -356,6 +356,143 @@ async def test_ha_giu_loa_thi_cast_tam_dung(hass, bo, yt):
     await asyncio.sleep(0.2)
     s = hass.states.get(LOA)
     assert s.state == "playing" and s.attributes["media_content_id"] == HA_BAI and "nguon_ngoai" not in s.attributes
+
+
+async def test_mac_dinh_tat_thi_khong_mo_cong(hass, r1):
+    """Mặc định, và cả khi còn sót tuỳ chọn «Loa DLNA ảo» đã bỏ: loa vẫn nạp, không nguồn nào mở cổng."""
+    e = MockConfigEntry(domain=DOMAIN, data={"host": "127.0.0.1", "port": r1.port}, unique_id=f"127.0.0.1:{r1.port}",
+                        options={"loa_ao": True, "loa_ao_port": 8021})
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done()
+    assert hass.data[DOMAIN][r1_mp.HOA_LOA][LOA]._nguon_ngoai == []
+
+
+async def test_duong_dlna_van_dung_duoc(hass, bo, yt, r1, dmr, nguon):  # noqa: F811
+    hass.config_entries.async_update_entry(bo.e, options={**bo.e.options, "duong_phat": "dlna"})
+    await hass.async_block_till_done()
+    await _cast(bo, yt)
+    assert [d["CurrentURI"] for d in dmr.called("SetAVTransportURI")] == [luong(A)] and nguon.goi == []
+    assert hass.states.get(LOA).attributes["nguon_ngoai"] == "youtube_cast"
+
+
+APP_KHAC = "http://192.168.1.50:8200/nhac/khac.mp3"
+
+
+async def _cho_app_khac(hass, yt):
+    await yt.cho("onStateChange", state="2")
+    s = hass.states.get(LOA)
+    assert s.state == "playing" and s.attributes["media_content_id"] == APP_KHAC
+    assert "nguon_ngoai" not in s.attributes and "media_title" not in s.attributes
+
+
+@pytest.mark.parametrize("dung_truoc", [False, True])
+async def test_app_dlna_khac_phat_thang_vao_loa_thi_cast_nhuong(hass, bo, yt, dmr, monkeypatch, dung_truoc):  # noqa: F811
+    monkeypatch.setattr(r1_mp, "CHO_APP_KHAC", 0.5)
+    hass.config_entries.async_update_entry(bo.e, options={**bo.e.options, "duong_phat": "dlna"})
+    await hass.async_block_till_done()
+    await _cast(bo, yt, A, [A, B])
+    if dung_truoc:                                                         # app gửi Stop trước: đọc trúng lúc này không được tưởng là hết bài
+        dmr.transport_state = "STOPPED"
+        await asyncio.sleep(0.2)
+    dmr.uri, dmr.transport_state = APP_KHAC, "PLAYING"
+    await _cho_app_khac(hass, yt)
+    # ngắt / dừng ở app YouTube không được dừng nhạc của app kia; bài kia hết thì Cast không tự phát
+    await yt.lenh("pause")
+    await yt.lenh("stopVideo") if dung_truoc else None
+    await asyncio.sleep(0.2)
+    assert dmr.transport_state == "PLAYING"
+    dmr.transport_state = "STOPPED"
+    async with asyncio.timeout(5):
+        while hass.states.get(LOA).state != "idle":
+            await asyncio.sleep(0.02)
+    await asyncio.sleep(0.8)
+    assert [d["CurrentURI"] for d in dmr.called("SetAVTransportURI")] == [luong(A)]
+    if not dung_truoc:                                                     # bấm phát ở app: lấy lại loa
+        await yt.lenh("play")
+        await yt.cho("onStateChange", state="1")
+        assert dmr.uri == luong(A)
+
+
+@pytest.mark.parametrize("dut", [True, False])
+async def test_app_dlna_khac_khi_cast_qua_airplay_thi_cast_nhuong(hass, bo, yt, r1, raop, dmr, nguon, monkeypatch, dut):  # noqa: F811
+    """``dut``: loa cắt phiên AirPlay; không thì loa vẫn nhận gói tới hết bài."""
+    monkeypatch.setattr(r1_mp, "CHO_APP_KHAC", 0.1)
+    monkeypatch.setattr(airplay, "GIU_KET_NOI_S", 0.5)
+    nguon.so_goi[luong(A)] = 4000 if dut else 300
+    await _cast(bo, yt, A, [A, B])
+    may = hass.data[DOMAIN][r1_mp.HOA_LOA][LOA]
+    await may.coordinator.async_command(lambda: may.coordinator.client.set_dlna_open(True), dlna_open=True)
+    dmr.uri, dmr.transport_state = APP_KHAC, "PLAYING"
+    for w in list(raop._khach_dang_mo) if dut else ():
+        w.close()
+    await _cho_app_khac(hass, yt)
+    await asyncio.sleep(0.3)
+    assert [u for u, _ in nguon.goi] == [luong(A)] and dmr.transport_state == "PLAYING"
+
+
+async def test_loa_bao_dia_chi_viet_lai_thi_khong_nhuong_nham(hass, bo, yt, dmr, monkeypatch):  # noqa: F811
+    """Loa luôn báo địa chỉ khác thứ đã gửi (viết lại, hoặc còn báo bài cũ): không đủ căn cứ, Cast vẫn giữ loa."""
+    hass.config_entries.async_update_entry(bo.e, options={**bo.e.options, "duong_phat": "dlna"})
+    await hass.async_block_till_done()
+    that = r1_mp.cung_dia_chi
+    monkeypatch.setattr(r1_mp, "cung_dia_chi", lambda a, b: False)
+    await _cast(bo, yt, A, [A, B])
+    await asyncio.sleep(0.3)
+    assert hass.states.get(LOA).attributes["nguon_ngoai"] == "youtube_cast"
+    assert that("http://x/a%20b?x=1&amp;y=2", "http://x/a b?x=1&y=2") and not that("http://x/a", "http://x/b")
+
+
+async def test_bam_dung_tren_the_roi_phat_lai_o_app(hass, bo, yt, nguon):  # noqa: F811
+    await _cast(bo, yt)
+    await yt.lenh("seekTo", {"newTime": "100"})
+    async with asyncio.timeout(5):
+        while nguon.goi[-1] != (luong(A), 100.0):
+            await asyncio.sleep(0.02)
+    await bo.nut("media_stop")
+    await yt.cho("onStateChange", state="2")
+    assert hass.states.get(LOA).state == "idle"
+    await yt.lenh("play")
+    await yt.cho("onStateChange", state="1")
+    assert nguon.goi[-1][0] == luong(A) and 99 <= nguon.goi[-1][1] < 110    # tiếp tục chỗ đã dừng, không phát lại từ đầu
+
+
+async def test_go_loa_khoi_phien_youtube_truoc_khi_phat(hass, bo, yt, nguon):  # noqa: F811
+    may, = hass.config_entries.async_entries("tritue_youtube_player")
+    thu_tu = []
+
+    async def go(call):
+        thu_tu.append((dict(call.data), [u for u, _ in nguon.goi]))
+        hass.states.async_set("media_player.yt", "idle", {"config_entry_id": may.entry_id, "sessions": []})
+
+    async def skip(call):
+        thu_tu.append("skip")
+    hass.services.async_register("tritue_youtube_player", "remove_players", go)
+    hass.services.async_register("tritue_youtube_player", "skip", skip)
+    hass.states.async_set("media_player.yt", "playing", {
+        "config_entry_id": may.entry_id, "sessions": [{"session_id": "s1", "output_entity_ids": [LOA, "media_player.khac"]}]})
+    await _cast(bo, yt)
+    assert thu_tu == [({"entry_id": may.entry_id, "entity_id": [LOA]}, [])]  # chỉ loa này, và TRƯỚC khi mở luồng
+
+
+async def test_tin_bao_khi_dang_cast(hass, bo, yt, nguon):  # noqa: F811
+    tin = "http://stream.example/tin.mp3"
+    nguon.so_goi[tin] = 120
+    await _cast(bo, yt, A, [A, B])
+    thay = set()
+    await bo.nut("play_media", media_content_id=tin, media_content_type="music", announce=True)
+    async with asyncio.timeout(15):
+        while not (nguon.goi[-1][0] == luong(A) and len(nguon.goi) > 2 and hass.states.get(LOA).state == "playing"):
+            thay.add(bo.cast.trang_thai)
+            await asyncio.sleep(0.05)
+    assert thay <= {nguon_ngoai.TAM_DUNG, nguon_ngoai.DANG_PHAT} and nguon_ngoai.TAM_DUNG in thay, thay
+    a = hass.states.get(LOA).attributes
+    assert a["nguon_ngoai"] == "youtube_cast" and a["media_title"] == "Bài a"   # vẫn bài cũ, không nhảy sang bài kế
+
+
+async def test_chan_ngoai_mang_nha():
+    tl = await may_chu.chi_mang_nha(mock.Mock(remote="8.8.8.8"), mock.AsyncMock())
+    assert tl.status == 403
 
 
 async def test_ngat_thi_dung_con_roi_mang_thi_phat_tiep(hass, bo, yt):

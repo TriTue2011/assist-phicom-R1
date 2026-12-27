@@ -173,13 +173,13 @@ Chưa đo: định dạng âm thanh nào loa nhận (MP3/WAV/AAC từ TTS và Yo
 ## Cast từ điện thoại ra loa
 
 ```
-App YouTube / YouTube Music ─ Cast ─→ cast_youtube/ ─┐
-App DLNA ──────────────────── DLNA ─→ loa_ao.py ─────┤→ nguon_ngoai.py → R1Player → AirPlay hoặc DLNA («Đường phát») → loa R1
+App YouTube / YouTube Music ─ Cast ─→ cast_youtube/ → nguon_ngoai.py → R1Player → AirPlay hoặc DLNA («Đường phát») → loa R1
+App DLNA ──────────────────── DLNA ─→ loa R1 (DLNA có sẵn của loa, không qua Home Assistant)
 ```
 
 Cách bật, cổng và tường lửa: [README](../README.md#cast-từ-điện-thoại-ra-loa).
 
-**Giành và nhường loa** (`nguon_ngoai.py`, chung cho hai đường): nguồn bấm sau cùng thắng. Home Assistant phát bài khác thì app chuyển sang tạm dừng; bấm phát lại ở app thì nhạc cast quay lại chỗ cũ. Tin báo đọc xong thì nhạc cast phát tiếp. Điện thoại bấm Ngắt thì nhạc cast dừng; điện thoại tự rời mạng thì nhạc phát tiếp. AirPlay thẳng từ iPhone tới loa không đi qua Home Assistant nên không theo quy tắc này.
+**Giành và nhường loa** (`nguon_ngoai.py`): nguồn bấm sau cùng thắng. Home Assistant phát bài khác thì app chuyển sang tạm dừng; bấm phát lại ở app thì nhạc cast quay lại chỗ cũ. Tin báo đọc xong thì nhạc cast phát tiếp. Điện thoại bấm Ngắt thì nhạc cast dừng; điện thoại tự rời mạng thì nhạc phát tiếp. App DLNA phát thẳng vào loa thì nhạc cast cũng tạm dừng: Home Assistant thấy renderer đổi sang địa chỉ khác, hoặc phiên AirPlay đứt trong lúc renderer đang phát. AirPlay thẳng từ iPhone tới loa thì Home Assistant không nhận ra được.
 
 **Luồng nhạc** lấy từ action `tritue_youtube_player.get_stream`. Tích hợp này không chạy yt-dlp.
 

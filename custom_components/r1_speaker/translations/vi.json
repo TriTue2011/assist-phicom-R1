@@ -299,8 +299,6 @@
           "phim_ma": "Mã phím HA chạy hành động theo cử chỉ (cách nhau dấu phẩy; 195 = nút giữa; mã khác chỉ phát sự kiện)",
           "phim_nguon": "Nguồn phím: adb (getevent qua ADB, không cần APK mới), apk (dịch vụ trợ năng của APK 1.3) hoặc tat",
           "duong_phat": "Đường phát nhạc và tin ra loa: dlna (mặc định, như cũ) · dlna_truoc (DLNA, hỏng thì AirPlay) · airplay_truoc (AirPlay, hỏng thì DLNA) · airplay. AirPlay do tích hợp tự gửi, cần ffmpeg trên máy chạy HA; không tua được ngay trên loa, tua = phát lại từ vị trí đó",
-          "loa_ao": "Loa DLNA ảo: nhận nhạc từ app DLNA trên điện thoại trong nhà, Home Assistant phát ra loa theo «Đường phát»",
-          "loa_ao_port": "Cổng loa DLNA ảo; 0 = tự chọn (8021, loa kế 8022…)",
           "cast_youtube": "Nhận Cast từ app YouTube và YouTube Music (cần TriTue YouTube Player 0.28.14 trở lên)",
           "cast_youtube_port": "Cổng nhận Cast YouTube; 0 = tự chọn (8031, loa kế 8032…)",
           "airplay_port": "Cổng AirPlay (RAOP) của loa, mặc định 5012; đổi nếu AirPlay không nối được sau khi loa khởi động lại",

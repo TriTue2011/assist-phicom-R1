@@ -28,7 +28,9 @@ import logging
 import sys
 import time
 from dataclasses import replace
+from html import unescape
 from typing import Any, NamedTuple
+from urllib.parse import unquote
 
 from homeassistant.components.media_player import (
     BrowseMedia,
@@ -56,9 +58,8 @@ from homeassistant.util import dt as dt_util
 from . import const
 from .const import AIRPLAY_BAT_DAU_TOI_DA, DLNA_READY_TIMEOUT, DOMAIN
 from .cast_youtube import CastYouTube
-from .loa_ao import LoaAo
 from .nguon_ngoai import NguonNgoai
-from .settings import cast_youtube as cast_youtube_bat, loa_ao as loa_ao_bat, am_luong_media, am_luong_tin, airplay_port, ha_url, duong_phat, tts_song_song_airplay, ha_nhac_xuong, ha_nhac_nac
+from .settings import cast_youtube as cast_youtube_bat, am_luong_media, am_luong_tin, airplay_port, ha_url, duong_phat, tts_song_song_airplay, ha_nhac_xuong, ha_nhac_nac
 from .dmr import CHO_TRUOC_KHI_CHUA, R1Dmr, R1DmrError, TrangThaiDmr, UocViTri
 from .coordinator import R1ConfigEntry, R1Coordinator
 from .client import R1Error
@@ -76,6 +77,11 @@ SUGGESTED_OBJECT_ID = "r1_loa"
 # được (sai kẹt ~0,3 giây); chu kỳ lẻ làm pha đổi dần nên ước chính xác dần.
 CHAM_NHAC = 2.9
 CHAM_TIN = 1.0
+#: Loa im giữa bài (còn hơn ``CON_LAI_NGHI`` giây) hoặc đứt AirPlay: chờ ngần này giây rồi đọc lại, xem có phải app khác vừa phát thẳng vào loa.
+CHO_APP_KHAC = 1.0
+CON_LAI_NGHI = 10.0
+#: AirPlay đứt / hết bài: hỏi renderer DLNA tối đa ngần này giây.
+HOI_DLNA_TOI_DA = 4.0
 #: Phát qua AirPlay ổn định ngần này giây rồi mới đo thời lượng bài (nền), để việc đo không chen vào lúc loa đang khởi động luồng.
 DO_DAI_SAU_S = 5.0
 #: Tin trộn vào nhạc AirPlay: mỗi nấc ``ha_nhac_nac`` hạ nhạc ngần này dB (5 nấc mặc định = 15 dB). Hạ bằng hệ số PCM của riêng nhạc, không đụng
@@ -248,6 +254,11 @@ def doc_bai(extra: Any) -> ThongTinBai:
                        anh if anh.startswith(("http://", "https://")) else None)
 
 
+def cung_dia_chi(a: str, b: str) -> bool:
+    """Renderer có thể trả địa chỉ còn mã hoá XML hoặc phần trăm khác cách ta gửi."""
+    return unquote(unescape(a)) == unquote(unescape(b))
+
+
 class R1Player(R1Entity, MediaPlayerEntity):
     """Loa R1: tự điều khiển renderer DLNA của loa (``dmr.R1Dmr``), giữ trạng thái/tiến độ/thời lượng/lý do idle. Báo tin (TTS)
     tạm dừng nhạc rồi phát lại sau (``giu_nhac``)."""
@@ -271,6 +282,8 @@ class R1Player(R1Entity, MediaPlayerEntity):
         self._tt = TrangThaiDmr(state="idle")
         self._tt_utc = None                  # lúc đọc trạng thái (để ngoại suy vị trí)
         self._uri: str | None = None         # media_id gốc đã phát (để giu_nhac đặt lại đúng bài)
+        self._url_loa: str | None = None     # địa chỉ đã gửi cho renderer DLNA ở lệnh phát gần nhất
+        self._loa_da_nhan = False            # renderer đã báo đúng địa chỉ đó: từ đây địa chỉ khác là của app khác
         self._bai = ThongTinBai()            # tên / ca sĩ / ảnh của thứ đang phát
         self._nho_bai: tuple[str, ThongTinBai] | None = None  # (media_id, thông tin) của NHẠC gần nhất: phát lại sau tin báo không kèm ``extra``
         self._ly_do: str | None = None       # idle_reason
@@ -290,7 +303,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
         self._ap_do: asyncio.Task | None = None  # đang đo thời lượng trong nền
         self._ap_nhom: NguonChung | None = None  # nhóm đang phát cùng (để tua cả nhóm)
         self._ap_tua = 0                     # số thứ tự lệnh tua: lệnh mới hơn thay lệnh còn đang giải mã
-        self._nguon_ngoai: list[NguonNgoai] = []  # loa DLNA ảo, Cast YouTube (tuỳ chọn ``loa_ao`` / ``cast_youtube``)
+        self._nguon_ngoai: list[NguonNgoai] = []  # Cast YouTube (tuỳ chọn ``cast_youtube``)
         self._luot_phat = 0                  # số thứ tự lệnh phát: lệnh cũ không được thử đường dự phòng đè lệnh mới
         self._yt: tuple[str, str] | None = None  # (entry_id, session_id) phiên TriTue YouTube đang phát ra loa này: có thì hiện Bài kế/Bài trước
 
@@ -312,11 +325,10 @@ class R1Player(R1Entity, MediaPlayerEntity):
         # Phiên YouTube bắt đầu/kết thúc/đổi loa → bật/tắt nút Bài kế/Bài trước ngay (không chờ lượt hỏi renderer).
         self.async_on_remove(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._cap_nhat_youtube, event_filter=self._loc_youtube))
         self._yt = phien_youtube(self.hass, self.entity_id)
-        for bat, lop in ((loa_ao_bat, LoaAo), (cast_youtube_bat, CastYouTube)):
-            if bat(self.coordinator.config_entry):
-                nguon = lop(self)
-                self._nguon_ngoai.append(nguon)
-                await nguon.async_bat()
+        if cast_youtube_bat(self.coordinator.config_entry):
+            nguon = CastYouTube(self)
+            self._nguon_ngoai.append(nguon)
+            await nguon.async_bat()
 
     async def async_will_remove_from_hass(self) -> None:
         nguon, self._nguon_ngoai = self._nguon_ngoai, []
@@ -328,7 +340,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
 
     @property
     def _nguon_giu_loa(self) -> NguonNgoai | None:
-        """Điện thoại nào đang phát ra loa này (loa DLNA ảo / Cast YouTube), không có thì None."""
+        """Điện thoại nào đang phát ra loa này (Cast YouTube), không có thì None."""
         return next((n for n in self._nguon_ngoai if n.giu_loa), None)
 
     @property
@@ -519,7 +531,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
         if self._duong and self._tt.state != "idle":
             a["duong_phat"] = self._duong                       # dlna | airplay: đường đang thực sự ra tiếng
         if self._tt.state != "idle" and (n := self._nguon_giu_loa) is not None:
-            a["nguon_ngoai"] = n.nguon                           # youtube_cast | dlna: nhạc từ điện thoại, không phải của Home Assistant
+            a["nguon_ngoai"] = n.nguon                           # youtube_cast: nhạc từ điện thoại, không phải của Home Assistant
         if self._tt.state == "idle" and self._ly_do:
             a["idle_reason"] = self._ly_do
         return a or None
@@ -539,7 +551,33 @@ class R1Player(R1Entity, MediaPlayerEntity):
             return False
 
     @callback
+    def _mat_loa(self) -> None:
+        """App khác vừa phát thẳng vào loa: thứ đang phát không còn là của Home Assistant. Nhạc cast chốt vị trí rồi thành tạm dừng."""
+        for n in self._nguon_ngoai:
+            n.sap_doi()
+        _LOGGER.info("%s: app khác vừa phát thẳng vào loa, nhường loa", self.entity_id)
+        self._uri, self._url_loa, self._loa_da_nhan, self._bai = None, None, False, ThongTinBai()
+
+    @callback
+    def _xet_app_khac(self, tt: TrangThaiDmr) -> None:
+        """Chỉ kết luận khi renderer ĐÃ báo đúng địa chỉ của ta rồi mới đổi: ngay sau lệnh phát nó có thể còn báo bài cũ, và có loa viết lại địa chỉ."""
+        if self._duong != "dlna" or tt.state == "idle" or not tt.uri or self._url_loa is None:
+            return
+        if cung_dia_chi(tt.uri, self._url_loa):
+            self._loa_da_nhan = True
+        elif self._loa_da_nhan:
+            self._mat_loa()
+
+    def _im_giua_bai(self, tt: TrangThaiDmr) -> bool:
+        """Renderer im khi bài của ta còn dài mà không do lệnh của ta: có thể app khác vừa gửi Stop, sắp phát bài của nó."""
+        if tt.state != "idle" or tt.loi or not self._loa_da_nhan or self._ly_do is not None or self._nhanh:
+            return False
+        vt = self.vi_tri_nghe
+        return self._tt.state in ("playing", "buffering") and vt is not None and bool(self._tt.duration) and vt < self._tt.duration - CON_LAI_NGHI
+
+    @callback
     def _ap_dung(self, tt: TrangThaiDmr) -> None:
+        self._xet_app_khac(tt)
         cu = self._tt
         if tt.state == "idle":
             if self._dang_giu_nhac() and self._ly_do != "stopped":
@@ -594,6 +632,9 @@ class R1Player(R1Entity, MediaPlayerEntity):
             return None
         try:
             tt = await self._dmr.async_doc()
+            if self._im_giua_bai(tt):
+                await asyncio.sleep(CHO_APP_KHAC)
+                tt = await self._dmr.async_doc()
         except R1DmrError as exc:
             self._loi_doc += 1
             if self._tt.state != "idle" and self._loi_doc >= LOI_DOC_TOI_DA:
@@ -604,6 +645,8 @@ class R1Player(R1Entity, MediaPlayerEntity):
                 _LOGGER.debug("%s: hỏi trạng thái hỏng lần %d/%d: %s", self.entity_id, self._loi_doc, LOI_DOC_TOI_DA, exc)
             return None
         self._loi_doc = 0
+        if self._duong == "airplay":                        # đổi sang AirPlay trong lúc chờ renderer trả lời
+            return None
         self._ap_dung(tt)
         return tt
 
@@ -959,6 +1002,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
         except R1DmrError as exc:
             raise HomeAssistantError(str(exc)) from exc
         self._ly_do, self._uri, self._bai = "interrupted", media_id, bai
+        self._url_loa, self._loa_da_nhan = url, False
         self._tt = replace(self._tt, loi=False)             # cờ lỗi của lần phát trước không được tính cho lần này
         try:
             await self._dmr.async_phat(url, bai.ten)
@@ -1096,6 +1140,15 @@ class R1Player(R1Entity, MediaPlayerEntity):
             loi = LoiAirPlay(f"lỗi không ngờ: {type(exc).__name__}")
         if self._ap is not ap or not ap.da_bat_dau.is_set():
             return loi
+        # Còn giữ ``_ap`` trong lúc hỏi: lệnh phát / dừng mới sẽ huỷ tác vụ này như huỷ một phiên đang chạy.
+        # Hết bài bình thường cũng hỏi khi đang cast: loa có thể vẫn nhận gói AirPlay dù đã phát nhạc của app khác, mà Cast thì sắp mở bài kế.
+        if (loi is not None or self._nguon_giu_loa is not None) and (tt := await self._doc_app_khac(0.0 if loi is None else CHO_APP_KHAC)) is not None:
+            self._mat_loa()
+            self._ap = self._ap_tac = None
+            self._duong = "dlna"
+            self._ap_dung(tt)
+            self._bat_dau_cham()
+            return loi
         self._ap = self._ap_tac = None                      # đã phát rồi mới hết/hỏng: tự kết thúc
         if loi is not None:
             _LOGGER.error("%s: AirPlay dừng giữa chừng: %s", self.entity_id, loi)
@@ -1104,6 +1157,18 @@ class R1Player(R1Entity, MediaPlayerEntity):
         self._ly_do = "error" if loi is not None else (IDLE_DANG_GIU if self._dang_giu_nhac() else "finished")
         self._ghi_idle()
         return loi
+
+    async def _doc_app_khac(self, cho: float) -> TrangThaiDmr | None:
+        """Phiên AirPlay vừa đứt / hết bài: renderer DLNA đang phát thì đó là app khác (ta luôn dừng DLNA trước khi mở AirPlay). Không phải thì None."""
+        if (data := self.coordinator.data) is None or not data.dlna_open:
+            return None
+        try:
+            async with asyncio.timeout(HOI_DLNA_TOI_DA):
+                await asyncio.sleep(cho)
+                tt = await self._dmr.async_doc()
+        except (R1DmrError, TimeoutError):
+            return None
+        return tt if tt.state in ("playing", "buffering") else None
 
     @callback
     def _ap_doi(self, ap: PhienAirPlay, tt: str) -> None:
