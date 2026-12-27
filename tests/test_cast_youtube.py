@@ -9,6 +9,7 @@ from unittest import mock
 
 import pytest
 from aiohttp import web
+from async_upnp_client.utils import CaseInsensitiveDict
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
@@ -209,10 +210,22 @@ async def _cast(bo, yt, video=A, videos=None, **kw):
 # ── DIAL ─────────────────────────────────────────────────────────────────────
 
 
+async def test_tra_loi_do_tim_co_dau_cach_sau_hai_cham(hass, bo):
+    """App YouTube Android bỏ qua gói viết liền «LOCATION:http…» nên không hiện loa."""
+    tl = may_chu.TraLoiDoTim(bo.cast._may_chu._device, source=("127.0.0.1", 0))
+    st = "urn:dial-multiscreen-org:service:dial:1"
+    goi, = tl._build_responses(CaseInsensitiveDict({"st": st}))
+    assert goi.endswith(b"\r\n\r\n")
+    dau, *dong = goi.decode().rstrip().split("\r\n")
+    assert dau == "HTTP/1.1 200 OK" and all(": " in d for d in dong)
+    h = dict(d.split(": ", 1) for d in dong)
+    assert h["LOCATION"] == f"http://127.0.0.1:{bo.cong}/dd.xml" and h["ST"] == st and h["USN"].endswith(f"::{st}")
+
+
 async def test_dial_app_thay_loa_va_mo_phien(hass, bo, yt):
     http = async_get_clientsession(hass)
     async with http.get(f"http://127.0.0.1:{bo.cong}/dd.xml") as tl:
-        assert tl.headers["Application-URL"] == f"http://127.0.0.1:{bo.cong}/apps/" and "Phicomm R1" in await tl.text()
+        assert tl.headers["Application-URL"] == f"http://127.0.0.1:{bo.cong}/apps" and "Phicomm R1" in await tl.text()
     async with http.get(f"http://127.0.0.1:{bo.cong}/apps/YouTube") as tl:
         assert "<state>stopped</state>" in await tl.text()
     assert yt.lan_mo == 0 and bo.viec() == []                              # rảnh: chưa có kết nối nào tới YouTube

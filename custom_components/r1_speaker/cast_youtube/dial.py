@@ -53,7 +53,7 @@ class MayChuDial(MayChu):
 
     async def _mo_ta(self, request: web.Request) -> web.Response:
         tl = await to_xml(self._device, request)
-        tl.headers["Application-URL"] = f"{self.base_uri}/apps/"
+        tl.headers["Application-URL"] = f"{self.base_uri}/apps"            # không có «/» cuối: chuẩn DIAL bảo app tự nối «/YouTube»
         return tl
 
     async def _trang_thai(self, request: web.Request) -> web.Response:
