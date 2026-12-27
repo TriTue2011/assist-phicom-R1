@@ -1,10 +1,11 @@
-"""Phần chung của các nguồn phát từ điện thoại: loa DLNA ảo (``loa_ao.py``) và Cast YouTube (``cast_youtube``).
+"""Luật giành / nhường loa của nguồn phát từ điện thoại; Cast YouTube (``cast_youtube``) kế thừa lớp này.
 
-Loa chỉ chịu một nguồn, nên CHỈ Home Assistant được nói chuyện với loa; điện thoại gửi nhạc vào Home Assistant. Nguồn bấm sau cùng thắng:
+Loa chỉ chịu một nguồn, nên nhạc cast đi qua Home Assistant. Nguồn bấm sau cùng thắng:
 
 * Điện thoại bấm phát: gỡ loa khỏi phiên TriTue YouTube rồi mới phát.
 * Home Assistant phát bài khác, có người bấm Dừng ở thẻ, tin báo đang đọc: nguồn này thành TẠM DỪNG và nhớ vị trí, không phải «hết bài» (hết bài
   thì app sang bài kế rồi giành lại loa). Bấm phát lại ở app thì tiếp tục từ chỗ đã dừng.
+* App khác phát thẳng vào loa bằng DLNA: ``R1Player`` nhận ra (``_mat_loa``), nguồn này cũng thành TẠM DỪNG như trên.
 * Lệnh dừng / tạm dừng / tua của điện thoại chỉ có tác dụng khi loa đang phát bài CỦA NÓ.
 """
 

@@ -1,6 +1,6 @@
 """Máy chủ DIAL: để app YouTube thấy loa trong nút Cast và «mở app YouTube» trên loa (chuẩn DIAL 1.7).
 
-Dò tìm (SSDP), lọc mạng nhà và dọn cổng dùng chung lớp ``MayChu`` của loa DLNA ảo."""
+Dò tìm (SSDP), lọc mạng nhà và dọn cổng nằm ở lớp ``MayChu`` (``may_chu.py``)."""
 
 from __future__ import annotations
 

@@ -272,14 +272,7 @@ CONF_AIRPLAY_PORT = "airplay_port"
 DEFAULT_AIRPLAY_PORT = 5012
 #: AirPlay: từ lúc gửi lệnh tới lúc có gói tiếng đầu tiên, tối đa ngần này giây (bắt tay RTSP + ffmpeg mở nguồn). Quá hạn = coi là không bắt đầu được.
 AIRPLAY_BAT_DAU_TOI_DA = 10.0
-#: Loa DLNA ẢO (``loa_ao.py``): app DLNA trên điện thoại gửi nhạc vào Home Assistant, Home Assistant phát ra loa. Mặc định TẮT.
-CONF_LOA_AO = "loa_ao"
-DEFAULT_LOA_AO = False
-#: Cổng HTTP của loa ảo; 0 = tự chọn: ``LOA_AO_PORT_DAU`` cho loa thứ nhất, +1 cho loa kế.
-CONF_LOA_AO_PORT = "loa_ao_port"
-DEFAULT_LOA_AO_PORT = 0
-LOA_AO_PORT_DAU = 8021
-#: Nhận Cast từ app YouTube (``cast_youtube/``). Mặc định TẮT. Cổng 0 = tự chọn như loa ảo, bắt đầu từ ``CAST_YOUTUBE_PORT_DAU``.
+#: Nhận Cast từ app YouTube (``cast_youtube/``). Mặc định TẮT. Cổng 0 = tự chọn: ``CAST_YOUTUBE_PORT_DAU`` cho loa thứ nhất, +1 cho loa kế.
 CONF_CAST_YOUTUBE = "cast_youtube"
 DEFAULT_CAST_YOUTUBE = False
 CONF_CAST_YOUTUBE_PORT = "cast_youtube_port"

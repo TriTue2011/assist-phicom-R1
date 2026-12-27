@@ -1,4 +1,4 @@
-"""Máy chủ HTTP + SSDP dùng chung cho loa DLNA ảo (``loa_ao.py``) và máy nhận Cast (``cast_youtube``)."""
+"""Máy chủ HTTP + SSDP của máy nhận Cast (``cast_youtube``)."""
 
 from __future__ import annotations
 
