@@ -299,6 +299,10 @@
           "phim_ma": "Mã phím HA chạy hành động theo cử chỉ (cách nhau dấu phẩy; 195 = nút giữa; mã khác chỉ phát sự kiện)",
           "phim_nguon": "Nguồn phím: adb (getevent qua ADB, không cần APK mới), apk (dịch vụ trợ năng của APK 1.3) hoặc tat",
           "duong_phat": "Đường phát nhạc và tin ra loa: dlna (mặc định, như cũ) · dlna_truoc (DLNA, hỏng thì AirPlay) · airplay_truoc (AirPlay, hỏng thì DLNA) · airplay. AirPlay do tích hợp tự gửi, cần ffmpeg trên máy chạy HA; không tua được ngay trên loa, tua = phát lại từ vị trí đó",
+          "loa_ao": "Loa DLNA ảo: nhận nhạc từ app DLNA trên điện thoại trong nhà, Home Assistant phát ra loa theo «Đường phát»",
+          "loa_ao_port": "Cổng loa DLNA ảo; 0 = tự chọn (8021, loa kế 8022…)",
+          "cast_youtube": "Nhận Cast từ app YouTube và YouTube Music (cần TriTue YouTube Player 0.28.14 trở lên)",
+          "cast_youtube_port": "Cổng nhận Cast YouTube; 0 = tự chọn (8031, loa kế 8032…)",
           "airplay_port": "Cổng AirPlay (RAOP) của loa, mặc định 5012; đổi nếu AirPlay không nối được sau khi loa khởi động lại",
           "tts_song_song_airplay": "Tin báo phát CÙNG LÚC với nhạc: nhạc đang ở AirPlay thì Home Assistant trộn tin vào nhạc, nhạc không dừng. Nhạc ở DLNA không trộn được (loa tự tải nhạc): tạm dừng nhạc, phát tin rồi phát tiếp. Muốn dùng thì chọn đường phát AirPlay trước (mặc định TẮT)",
           "ha_nhac_xuong": "Hạ nhạc nền trong lúc tin trộn với nhạc (chỉ có tác dụng khi tin được trộn vào nhạc AirPlay; chỉ nhạc nhỏ đi, tin giữ nguyên độ to)",
@@ -350,7 +354,8 @@
     "error": {
       "invalid_ha_url": "Địa chỉ phải dạng http(s)://máy[:cổng], không đường dẫn, dấu cách hay #.",
       "ha_url_loopback": "127.0.0.1 / localhost trỏ về chính loa hoặc go2rtc chứ không phải Home Assistant. Dùng địa chỉ LAN của máy chạy HA.",
-      "ha_url_unreachable": "Home Assistant không gọi được địa chỉ này (hoặc đó không phải Home Assistant này). Chưa lưu gì."
+      "ha_url_unreachable": "Home Assistant không gọi được địa chỉ này (hoặc đó không phải Home Assistant này). Chưa lưu gì.",
+      "can_youtube_player": "Cast YouTube lấy nhạc từ TriTue YouTube Player. Cài hoặc cập nhật tích hợp đó lên 0.28.14 trở lên từ HACS rồi bật lại mục này."
     }
   },
   "services": {

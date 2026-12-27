@@ -335,6 +335,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: R1ConfigEntry) -> None:
     """Xoá mục: nhả cổng nghe mic nếu máy chủ của mục còn giữ (mục xoá lúc «chưa nạp» thì HA không dỡ tải)."""
     kenh_hub(hass).loai_loa(entry.entry_id)          # NV292: rời mọi kênh đang mở
     await Store(hass, 1, f"r1_speaker.dmr.{entry.entry_id}").async_remove()   # địa chỉ renderer đã nhớ (dmr.R1Dmr)
+    await Store(hass, 1, f"r1_speaker.cast.{entry.entry_id}").async_remove()  # danh tính với YouTube (cast_youtube)
     coordinator = getattr(entry, "runtime_data", None)
     if coordinator is not None and getattr(coordinator, "mic_server", None) is not None:
         await coordinator.mic_server.async_close()

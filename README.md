@@ -101,6 +101,71 @@ Loa gọi ngược về Home Assistant ở **cổng 18765** (mỗi loa thêm m�
 - **Home Assistant chạy bằng Docker:** dùng `network_mode: host`, hoặc công bố cổng trong compose (`ports: - "18765:18765"`). Docker **tự mở** cổng khi công bố, **không cần** thêm luật `ufw`.
 - Home Assistant OS / Supervised: không cần làm gì thêm.
 
+## Cast từ điện thoại ra loa
+
+Bấm nút **Cast** trong app YouTube hoặc YouTube Music là nhạc ra loa R1. App DLNA (BubbleUPnP…) cũng phát ra loa được. Không cần chạy thêm phần mềm nhận cast nào.
+
+```mermaid
+flowchart LR
+    subgraph DT["Điện thoại (cùng mạng nhà)"]
+        YT["App YouTube, YouTube Music<br/>nút Cast"]
+        DL["App DLNA"]
+    end
+
+    subgraph HA["Home Assistant"]
+        C["Nhận Cast YouTube<br/>cổng 8031, 8032…"]
+        A["Loa DLNA ảo<br/>cổng 8021, 8022…"]
+        P["media_player của loa"]
+    end
+
+    TT["TriTue YouTube Player"]
+    R1["Loa R1"]
+
+    YT -- "Cast" --> C
+    DL -- "DLNA" --> A
+    C -- "xin luồng nhạc của bài" --> TT
+    C --> P
+    A --> P
+    P -- "AirPlay hoặc DLNA<br/>(«Đường phát»)" --> R1
+```
+
+Chỉ Home Assistant nói chuyện với loa, vì loa chỉ chịu một nguồn phát. Nguồn bấm sau cùng thắng: Home Assistant phát bài khác thì app trên điện thoại chuyển sang tạm dừng.
+
+**Bước 1. Cài TriTue YouTube Player** (chỉ cần cho Cast YouTube): tích hợp **0.28.14** và add-on đi kèm, theo [hướng dẫn của kho đó](https://github.com/TriTue2011/youtube). Loa lấy nhạc qua đây.
+
+**Bước 2. Bật trong tuỳ chọn của loa.** Gán **khu vực** cho từng loa, rồi vào **Cài đặt → Thiết bị & dịch vụ → Phicomm R1 Speaker → Cấu hình**:
+
+| Mục | Dùng cho |
+|---|---|
+| **Nhận Cast từ app YouTube và YouTube Music** | Nút Cast của hai app này |
+| **Loa DLNA ảo** | App DLNA trên điện thoại |
+
+Loa hiện trên điện thoại với tên `R1 <khu vực>`. Chưa gán khu vực thì tên là `Phicomm R1`, nhiều loa sẽ trùng tên nhau. Đổi khu vực thì nạp lại tích hợp để tên mới có hiệu lực.
+
+**Bước 3. Mở tường lửa máy chủ, chỉ cho mạng nhà** (ví dụ cho hai loa; đổi `192.168.1.0/24` cho đúng mạng của bạn). Home Assistant OS không cần bước này. Không mở gì trên router.
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 1900 proto udp        # dò tìm thiết bị
+sudo ufw allow from 192.168.1.0/24 to any port 8031:8032 proto tcp   # nhận Cast YouTube
+sudo ufw allow from 192.168.1.0/24 to any port 8021:8022 proto tcp   # loa DLNA ảo
+```
+
+Home Assistant chạy bằng Docker thì phải dùng `network_mode: host`, nếu không điện thoại không tìm thấy loa.
+
+**Bước 4. Kiểm:** mở app YouTube, bấm nút Cast, chọn `R1 <khu vực>`.
+
+| Thấy | Làm |
+|---|---|
+| Không có loa trong danh sách Cast | Điện thoại phải cùng mạng với Home Assistant (không phải WiFi khách); kiểm cổng 1900/udp và 8031 |
+| Chọn loa rồi app báo không kết nối được | Xem nhật ký Home Assistant, dòng `Cast YouTube` ghi lý do |
+| Phát được nhưng không có tên bài | Home Assistant phải vào được `www.youtube.com` (tên bài lấy ở đó khi add-on YouTube Player cũ hơn 0.9.10); bài riêng tư thì chỉ có ảnh |
+| Hai loa trùng tên, hoặc hiện tên cũ | App nhớ tên cũ. Android: **Cài đặt → Ứng dụng → YouTube → Buộc dừng → Xoá bộ nhớ đệm** (không cần xoá dữ liệu) |
+| Đang dùng được thì hỏng với mọi bài | YouTube có thể vừa đổi giao thức: cập nhật tích hợp, hoặc xem [cách vá](docs/PHAT-RA-LOA.md#khi-youtube-đổi-giao-thức-cast) |
+
+App chỉ có Google Cast (Spotify, Netflix…) không cast ra loa này được.
+
+Chi tiết: [docs/PHAT-RA-LOA.md](docs/PHAT-RA-LOA.md#cast-từ-điện-thoại-ra-loa).
+
 ## Sửa lỗi
 
 | Thấy | Làm |
@@ -137,7 +202,7 @@ Chi tiết: [mục 11 (gỡ rối)](#11-gỡ-rối), [docs/CAI-UNG-DUNG.md](docs
 
 ## Mục lục
 
-Cài đặt nhanh, Sửa lỗi, Hạn chế bị tấn công qua ADB ở trên · [4. WiFi cho loa](#4-kết-nối-wifi-cho-loa-mới-hoặc-vừa-reset) · [5. Đèn](#5-đèn) · [6. Ứng dụng trên loa](#6-ứng-dụng-trên-loa-cài-từ-ha) ·
+Cài đặt nhanh, [Cast từ điện thoại](#cast-từ-điện-thoại-ra-loa), Sửa lỗi, Hạn chế bị tấn công qua ADB ở trên · [4. WiFi cho loa](#4-kết-nối-wifi-cho-loa-mới-hoặc-vừa-reset) · [5. Đèn](#5-đèn) · [6. Ứng dụng trên loa](#6-ứng-dụng-trên-loa-cài-từ-ha) ·
 [7. Thông tin hệ thống](#7-thông-tin-hệ-thống-của-loa) · [8. Nút giữa](#8-nút-giữa) · [9. Mic về HA](#9-nối-mic-loa-về-ha) · [10. Từ đánh thức](#10-từ-đánh-thức-và-chỉnh-mic) ·
 [11. Gỡ rối](#11-gỡ-rối) · [12. Quyền riêng tư và bảo mật](#12-quyền-riêng-tư-và-bảo-mật) · [13. Phát triển và kiểm thử](#13-phát-triển-và-kiểm-thử)
 

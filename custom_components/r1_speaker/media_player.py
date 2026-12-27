@@ -55,7 +55,10 @@ from homeassistant.util import dt as dt_util
 
 from . import const
 from .const import AIRPLAY_BAT_DAU_TOI_DA, DLNA_READY_TIMEOUT, DOMAIN
-from .settings import am_luong_media, am_luong_tin, airplay_port, ha_url, duong_phat, tts_song_song_airplay, ha_nhac_xuong, ha_nhac_nac
+from .cast_youtube import CastYouTube
+from .loa_ao import LoaAo
+from .nguon_ngoai import NguonNgoai
+from .settings import cast_youtube as cast_youtube_bat, loa_ao as loa_ao_bat, am_luong_media, am_luong_tin, airplay_port, ha_url, duong_phat, tts_song_song_airplay, ha_nhac_xuong, ha_nhac_nac
 from .dmr import CHO_TRUOC_KHI_CHUA, R1Dmr, R1DmrError, TrangThaiDmr, UocViTri
 from .coordinator import R1ConfigEntry, R1Coordinator
 from .client import R1Error
@@ -287,6 +290,8 @@ class R1Player(R1Entity, MediaPlayerEntity):
         self._ap_do: asyncio.Task | None = None  # đang đo thời lượng trong nền
         self._ap_nhom: NguonChung | None = None  # nhóm đang phát cùng (để tua cả nhóm)
         self._ap_tua = 0                     # số thứ tự lệnh tua: lệnh mới hơn thay lệnh còn đang giải mã
+        self._nguon_ngoai: list[NguonNgoai] = []  # loa DLNA ảo, Cast YouTube (tuỳ chọn ``loa_ao`` / ``cast_youtube``)
+        self._luot_phat = 0                  # số thứ tự lệnh phát: lệnh cũ không được thử đường dự phòng đè lệnh mới
         self._yt: tuple[str, str] | None = None  # (entry_id, session_id) phiên TriTue YouTube đang phát ra loa này: có thì hiện Bài kế/Bài trước
 
     @property
@@ -307,6 +312,50 @@ class R1Player(R1Entity, MediaPlayerEntity):
         # Phiên YouTube bắt đầu/kết thúc/đổi loa → bật/tắt nút Bài kế/Bài trước ngay (không chờ lượt hỏi renderer).
         self.async_on_remove(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._cap_nhat_youtube, event_filter=self._loc_youtube))
         self._yt = phien_youtube(self.hass, self.entity_id)
+        for bat, lop in ((loa_ao_bat, LoaAo), (cast_youtube_bat, CastYouTube)):
+            if bat(self.coordinator.config_entry):
+                nguon = lop(self)
+                self._nguon_ngoai.append(nguon)
+                await nguon.async_bat()
+
+    async def async_will_remove_from_hass(self) -> None:
+        nguon, self._nguon_ngoai = self._nguon_ngoai, []
+        for n in nguon:
+            await n.async_tat()
+        await super().async_will_remove_from_hass()
+
+    # ── dùng bởi nguồn từ điện thoại (``nguon_ngoai.py``) ───────────────────────
+
+    @property
+    def _nguon_giu_loa(self) -> NguonNgoai | None:
+        """Điện thoại nào đang phát ra loa này (loa DLNA ảo / Cast YouTube), không có thì None."""
+        return next((n for n in self._nguon_ngoai if n.giu_loa), None)
+
+    @property
+    def uri_dang_mang(self) -> str | None:
+        """URI của lệnh phát gần nhất (nhạc hoặc tin báo)."""
+        return self._uri
+
+    @property
+    def trang_thai_loa(self) -> str:
+        return self._tt.state
+
+    @property
+    def dang_giu_nhac(self) -> bool:
+        return self._dang_giu_nhac()
+
+    @property
+    def vi_tri_nghe(self) -> float | None:
+        """Giây đang nghe tại LÚC HỎI. AirPlay chỉ ghi vị trí khi đổi trạng thái nên phải đọc thẳng từ phiên."""
+        if self._duong == "airplay":
+            return self._ap_goc + self._ap.vi_tri if self._ap is not None else None
+        if self._tt.state == "idle" or self._tt.position is None:
+            return None
+        troi = (dt_util.utcnow() - self._tt_utc).total_seconds() if self._tt.state == "playing" and self._tt_utc else 0.0
+        return self._tt.position + max(0.0, troi)
+
+    async def async_phat_tu_dien_thoai(self, url: str, extra: dict[str, Any], bat_dau: float) -> None:
+        await self._phat("music", url, extra=extra, bat_dau=bat_dau)
 
     @callback
     def _loc_youtube(self, data) -> bool:
@@ -324,12 +373,15 @@ class R1Player(R1Entity, MediaPlayerEntity):
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
         f = self._attr_supported_features
-        if self._yt is not None:
+        if self._yt is not None or ((n := self._nguon_giu_loa) is not None and n.CHUYEN_BAI):
             f |= MediaPlayerEntityFeature.NEXT_TRACK | MediaPlayerEntityFeature.PREVIOUS_TRACK
         return f
 
     async def async_chuyen_bai(self, buoc: int) -> None:
         """Bài kế (``buoc`` = 1) / bài trước (-1) của phiên TriTue YouTube đang phát trên loa này."""
+        if (n := self._nguon_giu_loa) is not None and n.CHUYEN_BAI:
+            await n.async_chuyen_bai(buoc)
+            return
         yt = phien_youtube(self.hass, self.entity_id)
         if yt is None:
             raise ServiceValidationError(f"{self.entity_id}: không có phiên TriTue YouTube nào đang phát trên loa này để chuyển bài")
@@ -466,6 +518,8 @@ class R1Player(R1Entity, MediaPlayerEntity):
         a: dict[str, Any] = {}
         if self._duong and self._tt.state != "idle":
             a["duong_phat"] = self._duong                       # dlna | airplay: đường đang thực sự ra tiếng
+        if self._tt.state != "idle" and (n := self._nguon_giu_loa) is not None:
+            a["nguon_ngoai"] = n.nguon                           # youtube_cast | dlna: nhạc từ điện thoại, không phải của Home Assistant
         if self._tt.state == "idle" and self._ly_do:
             a["idle_reason"] = self._ly_do
         return a or None
@@ -641,6 +695,8 @@ class R1Player(R1Entity, MediaPlayerEntity):
                     _LOGGER.warning("%s: dừng phiên TriTue YouTube %s lỗi (%s) — chỉ dừng loa", self.entity_id, yt[1], err)
                 if self._tt.state == "idle":           # phiên đã gửi Stop về loa (nhánh dưới) — loa im rồi
                     return
+        for n in self._nguon_ngoai:
+            n.sap_doi()
         self._ly_do = "stopped"
         if self._la_airplay:
             await self._dung_airplay()
@@ -859,6 +915,11 @@ class R1Player(R1Entity, MediaPlayerEntity):
     async def _phat(self, media_type: MediaType | str, media_id: str, **kwargs: Any) -> None:
         """Giải địa chỉ rồi thử lần lượt các đường theo ``duong_phat``. Đường hỏng được DỪNG trước khi thử đường kế (loa không phát hai nơi)."""
         la_tin = is_announcement(media_id, kwargs)
+        bat_dau = float(kwargs.get("bat_dau") or 0.0)       # chỉ nguồn từ điện thoại dùng: tiếp tục từ chỗ đã dừng
+        self._luot_phat += 1
+        luot = self._luot_phat
+        for n in self._nguon_ngoai:
+            n.sap_doi()
         url, media_id, bai = await self._giai_nguon(media_id, kwargs.get("extra"))
         if not la_tin:
             if bai == ThongTinBai() and self._nho_bai is not None and self._nho_bai[0] == media_id:
@@ -870,11 +931,13 @@ class R1Player(R1Entity, MediaPlayerEntity):
             try:
                 if duong == "dlna":
                     await self._phat_dlna(url, media_id, bai)
+                    if bat_dau >= 1.0:
+                        await self._lenh(lambda: self._dmr.async_tua(bat_dau), {"playing", "buffering"})
                 else:
-                    await self._phat_airplay(url, media_id, bai)
+                    await self._phat_airplay(url, media_id, bai, bat_dau=bat_dau)
                 return
             except HomeAssistantError as exc:
-                if len(thu_tu) == 1:
+                if len(thu_tu) == 1 or luot != self._luot_phat:
                     raise
                 loi.append(f"{self._TEN_DUONG[duong]}: {exc}")
                 _LOGGER.error("%s: phát qua %s hỏng (%s)%s", self.entity_id, self._TEN_DUONG[duong], exc,

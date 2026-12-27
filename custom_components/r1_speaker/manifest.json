@@ -1,6 +1,12 @@
 {
   "domain": "r1_speaker",
   "name": "Phicomm R1 Speaker",
+  "after_dependencies": [
+    "frontend",
+    "media_source",
+    "network",
+    "ssdp"
+  ],
   "codeowners": [
     "@TriTue2011"
   ],
@@ -11,11 +17,6 @@
     "http",
     "tts",
     "media_player"
-  ],
-  "after_dependencies": [
-    "frontend",
-    "media_source",
-    "ssdp"
   ],
   "documentation": "https://github.com/TriTue2011/assist-phicom-R1",
   "integration_type": "device",
