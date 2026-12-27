@@ -1,5 +1,11 @@
 # Lịch sử thay đổi (Changelog)
 
+## Chưa phát hành
+
+- **Tên bài, ca sĩ và ảnh bìa trên thẻ của loa (`media_player.py`)**: đọc `extra.title`, `extra.metadata.artist`, `extra.thumb` của `play_media`. Trước đây loa chỉ có tên bài, chưa có ảnh.
+- **Sửa: chọn bài từ Nguồn phương tiện TriTue YouTube thì tên hiện «Home Assistant»**: lấy tên/ảnh mà nguồn trả kèm (tritue_youtube_player 0.28.12 trở lên), và khai URL luồng đã giải để tích hợp YouTube nhận ra bài của mình (tự chuyển bài, Dừng).
+- Nhạc phát lại sau tin báo giữ nguyên tên và ảnh.
+
 ## 0.17.7 — Thanh tua khi phát AirPlay, AirPlay phát được thật, tự chữa DLNA kẹt (25/12)
 
 ### Thay đổi chính

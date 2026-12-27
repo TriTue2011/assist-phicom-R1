@@ -382,3 +382,49 @@ async def test_action_stop_nhieu_loa_cung_phien_chi_dung_phien_mot_lan(hass, r1,
     assert goi == [{"entry_id": "yt1", "session_id": "s1"}]
     await r1_mp.async_dung_phien_youtube(hass, yt)                 # xong rồi thì lần Stop sau lại gọi bình thường
     assert len(goi) == 2
+
+
+EXTRA = {"title": "Bài YT", "thumb": "https://img.example/a.jpg",
+         "metadata": {"title": "Bài YT", "artist": "Ca sĩ", "images": [{"url": "https://img.example/a.jpg"}]}}
+
+
+def _the(hass):
+    a = hass.states.get(LOA).attributes
+    return a.get("media_title"), a.get("media_artist"), hass.data["r1_speaker"][r1_mp.HOA_LOA][LOA].media_image_url
+
+
+async def test_ten_ca_si_anh_tu_extra_va_xoa_khi_dung(hass, r1, dmr):
+    r1.state["dlna_open"] = False
+    await _them(hass, r1)
+    await _phat(hass, extra=EXTRA)
+    assert _the(hass) == ("Bài YT", "Ca sĩ", "https://img.example/a.jpg")
+    assert hass.states.get(LOA).attributes["entity_picture"].startswith("/api/media_player_proxy/")
+    await _phat(hass, media_content_id="http://stream.example/khac.mp3")      # bài khác không kèm gì: không dính ảnh bài cũ
+    assert _the(hass) == ("Home Assistant", None, None)
+    await _phat(hass, extra=EXTRA)
+    await hass.services.async_call("media_player", "media_stop", {"entity_id": LOA}, blocking=True)
+    assert _the(hass) == (None, None, None)
+    assert "entity_picture" not in hass.states.get(LOA).attributes
+
+
+async def test_ten_anh_tu_nguon_phuong_tien(hass, r1, dmr):
+    """Trình duyệt phương tiện không gửi ``extra``: lấy ở kết quả resolve, và khai URL luồng thật."""
+    r1.state["dlna_open"] = False
+    await _them(hass, r1)
+    luong = "http://yt.example/api/stream/abc.def"
+    nguon = mock.Mock(url=luong, mime_type="audio/mp4", extra=EXTRA)
+    with mock.patch.object(r1_mp.media_source, "async_resolve_media", new=mock.AsyncMock(return_value=nguon)):
+        await _phat(hass, media_content_id="media-source://tritue_youtube_player/e/quick")
+    assert _the(hass) == ("Bài YT", "Ca sĩ", "https://img.example/a.jpg")
+    assert hass.states.get(LOA).attributes["media_content_id"] == luong
+    # nguồn thường của HA không kèm gì: giữ nguyên hành vi cũ
+    thuong = mock.Mock(spec=["url", "mime_type"], url="http://x.example/b.mp3", mime_type="audio/mpeg")
+    with mock.patch.object(r1_mp.media_source, "async_resolve_media", new=mock.AsyncMock(return_value=thuong)):
+        await _phat(hass, media_content_id="media-source://radio_browser/b")
+    assert _the(hass) == ("Home Assistant", None, None)
+    assert hass.states.get(LOA).attributes["media_content_id"] == "media-source://radio_browser/b"
+
+
+def test_doc_bai_chiu_du_lieu_la():
+    assert r1_mp.doc_bai(None) == r1_mp.doc_bai({"metadata": "x", "thumb": "file:///etc/passwd"}) == r1_mp.ThongTinBai()
+    assert r1_mp.doc_bai({"metadata": {"title": "A", "images": [{"url": "http://a/b.jpg"}]}}) == ("A", None, "http://a/b.jpg")

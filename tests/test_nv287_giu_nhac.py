@@ -332,6 +332,21 @@ async def test_tin_bao_khong_phat_sinh_het_bai_va_nhac_phat_lai_dung_bai(hass, r
     assert "Seek" in [n for n, _ in dmr.actions]          # tua về vị trí đã chụp
 
 
+async def test_nhac_phat_lai_sau_tin_giu_ten_va_anh(hass, r1, dmr, raop, nguon):
+    """``giu_nhac`` đặt lại nhạc không kèm ``extra``: tên/ảnh phải về như cũ; bản thân tin báo không mang ảnh của bài."""
+    await them(hass, r1, raop, "dlna")
+    await phat(hass, MUSIC, extra={"title": "Bài A", "thumb": "https://img.example/a.jpg"})
+    await phat(hass, TTS, announce=True)
+    await cho(hass, lambda: TTS in [a["CurrentURI"] for a in dmr.called("SetAVTransportURI")]
+              and dmr.transport_state == "PLAYING")
+    assert "entity_picture" not in thuoc_tinh(hass)
+    dmr.transport_state = "STOPPED"
+    await cho(hass, lambda: [a["CurrentURI"] for a in dmr.called("SetAVTransportURI")] == [MUSIC, TTS, MUSIC])
+    await cho_state(hass, "playing")
+    await hass.async_block_till_done()
+    assert thuoc_tinh(hass)["media_title"] == "Bài A" and "entity_picture" in thuoc_tinh(hass)
+
+
 async def test_tin_bao_khi_khong_co_nhac_thi_idle_khong_phai_dang_giu(hass, r1, dmr, raop, nguon):
     """Lượt giữ không chụp được nhạc nào thì sẽ không phát lại gì: idle sau tin là idle thường, KHÔNG được khai «dang_giu»
     (nếu không bài hết ngay sau đó bị bộ điều khiển đã vá bỏ qua mãi)."""
