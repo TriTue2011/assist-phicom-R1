@@ -223,6 +223,24 @@ class GiaoThucGoc:
               or self._di(o, "autoplayVideoRenderer", "mdxAutoplayVideoRenderer", "navigationEndpoint", "watchEndpoint", "videoId"))
         return ma if isinstance(ma, str) and MA_VIDEO.fullmatch(ma) else None
 
+    # ── tên, ca sĩ, ảnh bìa của một bài ─────────────────────────────────────
+
+    def yc_thong_tin(self, video: str) -> YeuCau:
+        return YeuCau(f"{GOC}/oembed", params={"url": f"https://www.youtube.com/watch?v={video}", "format": "json"})
+
+    def doc_thong_tin(self, chu: str) -> dict[str, str]:
+        """``title`` / ``artist`` / ``thumbnail``, thiếu gì thì vắng khoá đó. ValueError nếu không phải JSON."""
+        d = json.loads(chu)
+        d = d if isinstance(d, dict) else {}
+        bai = {"title": str(d.get("title") or "")[:300], "artist": str(d.get("author_name") or "").removesuffix(" - Topic")[:200],
+               "thumbnail": str(d.get("thumbnail_url") or "")}
+        return {k: v for k, v in bai.items() if v}
+
+    @staticmethod
+    def anh_bia(video: str) -> str:
+        """Ảnh bìa suy ra từ mã video, dùng khi không hỏi được YouTube."""
+        return f"https://i.ytimg.com/vi/{video}/hqdefault.jpg"
+
     @staticmethod
     def _di(o: Any, *duong: str | int) -> Any:
         for k in duong:

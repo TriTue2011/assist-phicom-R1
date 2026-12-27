@@ -333,11 +333,19 @@ class CastYouTube(NguonNgoai):
                 YOUTUBE_DOMAIN, YOUTUBE_GET_STREAM, {"entry_id": may, "source": "youtube", "target": video}, blocking=True, return_response=True)
             if not isinstance(kq, dict) or not kq.get("stream_url"):
                 raise HomeAssistantError("TriTue YouTube Player không trả luồng")
+            kq = await self._bu_thong_tin(video, kq)
             self._luong[video] = (time.monotonic() + float(kq.get("expires_in") or 3600) - TRU_HAO, kq)
             self._luong.move_to_end(video)
             while len(self._luong) > NHO_LUONG:
                 self._luong.popitem(last=False)
             return kq
+
+    async def _bu_thong_tin(self, video: str, kq: dict[str, Any]) -> dict[str, Any]:
+        """Add-on trước 0.9.10 chỉ trả luồng, mà app cũng chỉ gửi mã video: thiếu tên hay ảnh thì tự hỏi YouTube."""
+        if kq.get("title") and kq.get("thumbnail"):
+            return kq
+        them = await self._phien.thong_tin_bai(video) if self._phien is not None else {}
+        return {"thumbnail": PhienLounge.gt.anh_bia(video), **them, **{k: v for k, v in kq.items() if v}}
 
     def _luong_het_han(self) -> bool:
         bai = self.hang.hien_tai

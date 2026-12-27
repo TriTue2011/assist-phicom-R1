@@ -131,7 +131,7 @@ flowchart LR
 
 Chỉ Home Assistant nói chuyện với loa, vì loa chỉ chịu một nguồn phát. Nguồn bấm sau cùng thắng: Home Assistant phát bài khác thì app trên điện thoại chuyển sang tạm dừng.
 
-**Bước 1. Cài TriTue YouTube Player** (chỉ cần cho Cast YouTube): tích hợp **0.28.14** và add-on **0.9.10** trở lên, theo [hướng dẫn của kho đó](https://github.com/TriTue2011/youtube). Loa lấy nhạc qua đây.
+**Bước 1. Cài TriTue YouTube Player** (chỉ cần cho Cast YouTube): tích hợp **0.28.14** và add-on đi kèm, theo [hướng dẫn của kho đó](https://github.com/TriTue2011/youtube). Loa lấy nhạc qua đây.
 
 **Bước 2. Bật trong tuỳ chọn của loa.** Gán **khu vực** cho từng loa, rồi vào **Cài đặt → Thiết bị & dịch vụ → Phicomm R1 Speaker → Cấu hình**:
 
@@ -158,7 +158,7 @@ Home Assistant chạy bằng Docker thì phải dùng `network_mode: host`, nế
 |---|---|
 | Không có loa trong danh sách Cast | Điện thoại phải cùng mạng với Home Assistant (không phải WiFi khách); kiểm cổng 1900/udp và 8031 |
 | Chọn loa rồi app báo không kết nối được | Xem nhật ký Home Assistant, dòng `Cast YouTube` ghi lý do |
-| Phát được nhưng không có tên bài, ảnh | Cập nhật add-on YouTube Player lên 0.9.10 |
+| Phát được nhưng không có tên bài | Home Assistant phải vào được `www.youtube.com` (tên bài lấy ở đó khi add-on YouTube Player cũ hơn 0.9.10); bài riêng tư thì chỉ có ảnh |
 | Hai loa trùng tên, hoặc hiện tên cũ | App nhớ tên cũ. Android: **Cài đặt → Ứng dụng → YouTube → Buộc dừng → Xoá bộ nhớ đệm** (không cần xoá dữ liệu) |
 | Đang dùng được thì hỏng với mọi bài | YouTube có thể vừa đổi giao thức: cập nhật tích hợp, hoặc xem [cách vá](docs/PHAT-RA-LOA.md#khi-youtube-đổi-giao-thức-cast) |
 

@@ -28,6 +28,8 @@ HAN_NGHE = ClientTimeout(total=None, sock_connect=10, sock_read=300)
 BO_CUOC_SAU = 120.0
 CHO_TOI_DA = 30.0
 CHO_DAU = 1.0
+#: Hỏi tên bài chỉ để hiện lên thẻ: quá ngần này thì thôi, không bắt nhạc chờ.
+HAN_THONG_TIN = ClientTimeout(total=3)
 
 LOI_MANG = (ClientError, TimeoutError, OSError)
 
@@ -207,6 +209,14 @@ class PhienLounge:
                     raise
                 await asyncio.sleep(0.5 * (thu + 1))
         raise AssertionError                                # không tới được
+
+    async def thong_tin_bai(self, video: str) -> dict[str, str]:
+        """Tên, ca sĩ, ảnh bìa hỏi thẳng YouTube. Không hỏi được (bài riêng tư, mạng chậm) thì rỗng."""
+        try:
+            return self.gt.doc_thong_tin(await self._goi(self.gt.yc_thong_tin(video), HAN_THONG_TIN, lan=1))
+        except (*LOI_MANG, ValueError) as exc:
+            _LOGGER.debug("Cast: không lấy được tên bài (%s)", type(exc).__name__)
+            return {}
 
     async def bai_tu_phat(self, video: str, da_nghe: set[str]) -> str | None:
         """Bài YouTube gợi ý sau ``video``; gợi ý đã nghe rồi thì thử theo «danh sách kết hợp» của bài đó."""

@@ -136,6 +136,8 @@ async def thu(http, app):
             await dt.lenh(ten)
             ghi(f"loa nhận lệnh {ten}", await cho_loa(ten) is not None)
         ghi("YouTube cho bài tự phát", bool(ke := await loa.bai_tu_phat(BAI[0], {BAI[0]})), str(ke))
+        bai = await loa.thong_tin_bai(BAI[0])
+        ghi("YouTube cho tên và ảnh bài", bool(bai.get("title") and bai.get("thumbnail")), str(bai.get("title")))
     except Exception as exc:  # noqa: BLE001
         ghi("chạy hết các bước", False, repr(exc))
     finally:

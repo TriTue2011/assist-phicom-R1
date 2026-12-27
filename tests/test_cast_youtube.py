@@ -45,6 +45,7 @@ class YouTubeGia:
         self.so, self.lan_mo, self.ghep, self.gui, self.kenh = 10, 0, [], [], None
         self.sid_hong = False
         self.bai_ke = D
+        self.oembed = []
         self.co = asyncio.Event()
 
     def app(self):
@@ -54,6 +55,7 @@ class YouTubeGia:
         app.router.add_post("/api/lounge/pairing/register_pairing_code", self._ghep)
         app.router.add_route("*", "/api/lounge/bc/bind", self._bind)
         app.router.add_post("/youtubei/v1/next", self._ke)
+        app.router.add_get("/oembed", self._ten_bai)
         return app
 
     async def _man_hinh(self, req):
@@ -69,6 +71,13 @@ class YouTubeGia:
             return web.Response(status=403)
         self.ghep.append(d)
         return web.Response()
+
+    async def _ten_bai(self, req):
+        video = req.query["url"].removeprefix("https://www.youtube.com/watch?v=")
+        self.oembed.append(video)
+        if video == B:                                                     # bài riêng tư
+            return web.Response(status=401, text="Unauthorized")
+        return web.json_response({"title": f"Tên {video[0]}", "author_name": "Sơn Tùng M-TP - Topic", "thumbnail_url": "https://i.ytimg.com/o.jpg"})
 
     async def _ke(self, req):
         return web.json_response({"contents": {"singleColumnWatchNextResults": {"autoplay": {"autoplay": {"sets": [{
@@ -155,8 +164,8 @@ def _khong_ssdp(monkeypatch):
 
 
 class Bo:
-    def __init__(self, hass, e, cong, xin, hong):
-        self.hass, self.e, self.cong, self.xin, self.hong = hass, e, cong, xin, hong
+    def __init__(self, hass, e, cong, xin, hong, bo_khoa):
+        self.hass, self.e, self.cong, self.xin, self.hong, self.bo_khoa = hass, e, cong, xin, hong, bo_khoa
 
     @property
     def cast(self) -> bo_nhan.CastYouTube:
@@ -177,15 +186,16 @@ class Bo:
 async def bo(hass, r1, raop, nguon, yt):  # noqa: F811
     may = MockConfigEntry(domain="tritue_youtube_player", state=ConfigEntryState.LOADED)
     may.add_to_hass(hass)
-    xin, hong = [], set()
+    xin, hong, bo_khoa = [], set(), set()
 
     async def get_stream(call):
         xin.append(call.data["target"])
         if call.data["target"] in hong:
             raise HomeAssistantError("bài không phát được")
         v = call.data["target"]
-        return {"stream_url": luong(v), "media_content_type": "audio/mp4", "expires_in": 3600, "title": f"Bài {v[0]}", "artist": "Ca sĩ",
-                "thumbnail": "https://img.example/a.jpg", "duration": 200}
+        kq = {"stream_url": luong(v), "media_content_type": "audio/mp4", "expires_in": 3600, "title": f"Bài {v[0]}", "artist": "Ca sĩ",
+              "thumbnail": "https://img.example/a.jpg", "duration": 200}
+        return {k: gt for k, gt in kq.items() if k not in bo_khoa}
     hass.services.async_register("tritue_youtube_player", "get_stream", get_stream, supports_response=SupportsResponse.ONLY)
     for v in (A, B, C, D):
         nguon.so_goi[luong(v)] = 4000
@@ -197,7 +207,7 @@ async def bo(hass, r1, raop, nguon, yt):  # noqa: F811
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     await hass.async_block_till_done()
-    return Bo(hass, e, cong, xin, hong)
+    return Bo(hass, e, cong, xin, hong, bo_khoa)
 
 
 async def _cast(bo, yt, video=A, videos=None, **kw):
@@ -262,6 +272,7 @@ async def test_cast_phat_co_ten_anh_va_dieu_khien(hass, bo, yt, nguon):  # noqa:
     s = hass.states.get(LOA)
     assert s.state == "playing" and s.attributes["nguon_ngoai"] == "youtube_cast" and s.attributes["supported_features"] & 48 == 48
     assert s.attributes["media_title"] == "Bài a" and s.attributes["media_artist"] == "Ca sĩ"
+    assert bo.cast.player.media_image_url == "https://img.example/a.jpg" and yt.oembed == []
     np = yt.cuoi("nowPlaying")
     assert np["duration"] == "200.0" and np["currentIndex"] == "0" and np["listId"] == "RQ1"
     assert (await yt.cho("onHasPreviousNextChanged", hasNext="true"))["hasPrevious"] == "false"
@@ -285,6 +296,21 @@ async def test_cast_phat_co_ten_anh_va_dieu_khien(hass, bo, yt, nguon):  # noqa:
     # tạm dừng trên thẻ → app thấy
     await bo.nut("media_pause")
     await yt.cho("onStateChange", state="2")
+
+
+async def test_addon_cu_khong_tra_ten_anh_thi_hoi_youtube(hass, bo, yt):
+    """Add-on 0.9.9 chỉ trả luồng: thẻ từng hiện «Home Assistant», không có ảnh."""
+    bo.bo_khoa.update({"title", "artist", "thumbnail", "duration"})
+    await _cast(bo, yt, A, [A, B])
+    s = hass.states.get(LOA)
+    assert (s.attributes["media_title"], s.attributes["media_artist"]) == ("Tên a", "Sơn Tùng M-TP")
+    assert bo.cast.player.media_image_url == "https://i.ytimg.com/o.jpg" and s.attributes["entity_picture"]
+    await yt.lenh("next")                                                  # YouTube không cho xem tên: vẫn phát, vẫn có ảnh
+    await yt.cho("nowPlaying", videoId=B, state="1")
+    assert bo.cast.player.media_image_url == f"https://i.ytimg.com/vi/{B}/hqdefault.jpg"
+    await yt.lenh("previous")
+    await yt.cho("nowPlaying", videoId=A, state="1")
+    assert yt.oembed == [A, B] and hass.states.get(LOA).attributes["media_title"] == "Tên a"   # nhớ cùng luồng, không hỏi lại
 
 
 async def test_het_bai_sang_bai_ke_roi_tu_phat(hass, bo, yt, nguon):  # noqa: F811
