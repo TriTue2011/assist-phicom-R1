@@ -227,6 +227,7 @@ class NguonNgoai:
         dang_mo, giu = self._mo is not None, self.giu_loa
         self._huy_mo()
         self._da_phat = False
+        self.player.bo_bai_treo(self)
         if giu or (dang_mo and self.uri and self.player.uri_dang_mang == self.uri):
             await self._goi(self.player.async_media_stop())
 
