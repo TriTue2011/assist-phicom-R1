@@ -22,12 +22,16 @@ gửi thẳng (RAOP/PCM), giải mã bằng ffmpeg của máy chạy HA; thời 
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextvars
 import functools
+import json
 import logging
+import re
 import sys
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime
 from html import unescape
 from typing import Any, NamedTuple
 from urllib.parse import unquote
@@ -58,12 +62,13 @@ from homeassistant.util import dt as dt_util
 from . import const
 from .const import AIRPLAY_BAT_DAU_TOI_DA, DLNA_READY_TIMEOUT, DOMAIN
 from .cast_youtube import CastYouTube
+from .giu_nhac import CHO_DOC_LAI_S, DUNG_SAI_TUA_S, SO_LAN_TUA
 from .nguon_ngoai import NguonNgoai
 from .settings import cast_youtube as cast_youtube_bat, am_luong_media, am_luong_tin, airplay_port, ha_url, duong_phat, tts_song_song_airplay, ha_nhac_xuong, ha_nhac_nac
 from .dmr import CHO_TRUOC_KHI_CHUA, R1Dmr, R1DmrError, TrangThaiDmr, UocViTri
 from .coordinator import R1ConfigEntry, R1Coordinator
 from .client import R1Error
-from .airplay import LoiAirPlay, LoiKhongNoi, NguonChung, NguonSan, PhienAirPlay, TinChen, do_thoi_luong, tao_nguon
+from .airplay import LoiAirPlay, LoiDutRtsp, LoiKhongNoi, NguonChung, NguonSan, PhienAirPlay, TinChen, do_thoi_luong, tao_nguon
 from .entity import R1Entity
 from .music import CONTROL_COMMANDS, PLAYLIST_COMMANDS, SEARCH_SOURCES, R1Music
 
@@ -94,6 +99,16 @@ STOP_GUI_LAI = 2
 IDLE_DANG_GIU = "dang_giu"
 #: Hỏi trạng thái renderer hỏng ngần này lần LIÊN TIẾP mới coi là loa mất/lỗi (một lần trễ thoáng qua của loa yếu không được báo «đã dừng»).
 LOI_DOC_TOI_DA = 3
+#: Renderer DLNA tạm dừng quá ngần này giây thì bấm Phát là mở lại luồng từ chỗ cũ: kết nối tải nhạc của loa có thể đã đứt từ lâu.
+DUNG_LAU_S = 600.0
+#: Loa đóng kết nối AirPlay lúc bắt tay: thử lại thêm ngần này lần, cách nhau ``CHO_BAT_TAY_LAI_S`` giây.
+THU_LAI_BAT_TAY = 3
+CHO_BAT_TAY_LAI_S = 0.5
+#: Luồng có ký của TriTue YouTube (phần giữa là JSON ``{exp, source, target}`` mã base64) và các nguồn mà ``get_stream`` nhận.
+TOKEN_LUONG = re.compile(r"/api/stream/([A-Za-z0-9_-]+)\.")
+NGUON_XIN_LAI = ("youtube", "zing", "facebook")
+#: Luồng còn hạn ít hơn ngần này giây thì xin luồng mới trước khi mở lại.
+HAN_CON_LAI_S = 60.0
 #: False: AI box đã gỡ → cổng nhạc 8082 không còn → không đăng ký dịch vụ nhạc.
 MUSIC_SERVICES = False
 
@@ -106,6 +121,7 @@ SERVICE_PLAY_GROUP = "play_group"
 YOUTUBE_DOMAIN = "tritue_youtube_player"
 YOUTUBE_SKIP = "skip"
 YOUTUBE_STOP = "stop_session"
+YOUTUBE_GET_STREAM = "get_stream"
 #: Đang trong lệnh ``stop_session`` do chính loa gọi: lệnh Stop nó gửi ngược về loa chỉ dừng renderer (không gọi lại → vòng lặp).
 _DANG_DUNG_PHIEN: contextvars.ContextVar[bool] = contextvars.ContextVar("r1_dang_dung_phien_youtube", default=False)
 
@@ -254,6 +270,29 @@ def doc_bai(extra: Any) -> ThongTinBai:
                        anh if anh.startswith(("http://", "https://")) else None)
 
 
+@dataclass
+class BaiTreo:
+    """Bài người dùng đang TẠM DỪNG mà loa không còn mang (tin báo đã thay nó, phiên AirPlay chết, loa khởi động lại): đủ để mở lại đúng chỗ."""
+
+    uri: str
+    vi_tri: float
+    dai: float | None
+    bai: ThongTinBai
+    luc: datetime                            # lúc chốt vị trí (để khai ``media_position_updated_at``)
+    nguon: NguonNgoai | None = None          # bài của điện thoại (Cast)
+
+
+def doc_token_luong(uri: str) -> tuple[float, str, str] | None:
+    """``(hạn, source, target)`` của luồng TriTue YouTube; không phải luồng đó thì None."""
+    if (m := TOKEN_LUONG.search(uri)) is None:
+        return None
+    try:
+        d = json.loads(base64.urlsafe_b64decode(m[1] + "=" * (-len(m[1]) % 4)))
+        return float(d["exp"]), str(d["source"]), str(d["target"])
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
 def cung_dia_chi(a: str, b: str) -> bool:
     """Renderer có thể trả địa chỉ còn mã hoá XML hoặc phần trăm khác cách ta gửi."""
     return unquote(unescape(a)) == unquote(unescape(b))
@@ -304,6 +343,10 @@ class R1Player(R1Entity, MediaPlayerEntity):
         self._ap_nhom: NguonChung | None = None  # nhóm đang phát cùng (để tua cả nhóm)
         self._ap_tua = 0                     # số thứ tự lệnh tua: lệnh mới hơn thay lệnh còn đang giải mã
         self._nguon_ngoai: list[NguonNgoai] = []  # Cast YouTube (tuỳ chọn ``cast_youtube``)
+        self._treo: BaiTreo | None = None    # bài đang tạm dừng mà loa không còn mang; loa im thì thực thể vẫn khai «paused» với bài này
+        self._la_tin = False                 # thứ phát gần nhất là tin báo, không phải nhạc
+        self._dang_mo_lai = False            # đang mở lại ``_treo`` (bấm Phát liên tiếp thì chỉ mở một lần)
+        self._dung_luc = 0.0                 # lúc (đồng hồ đơn điệu) renderer DLNA chuyển sang tạm dừng
         self._luot_phat = 0                  # số thứ tự lệnh phát: lệnh cũ không được thử đường dự phòng đè lệnh mới
         self._yt: tuple[str, str] | None = None  # (entry_id, session_id) phiên TriTue YouTube đang phát ra loa này: có thì hiện Bài kế/Bài trước
 
@@ -359,12 +402,81 @@ class R1Player(R1Entity, MediaPlayerEntity):
     @property
     def vi_tri_nghe(self) -> float | None:
         """Giây đang nghe tại LÚC HỎI. AirPlay chỉ ghi vị trí khi đổi trạng thái nên phải đọc thẳng từ phiên."""
+        if self._treo_im is not None:
+            return self._treo.vi_tri
         if self._duong == "airplay":
             return self._ap_goc + self._ap.vi_tri if self._ap is not None else None
         if self._tt.state == "idle" or self._tt.position is None:
             return None
         troi = (dt_util.utcnow() - self._tt_utc).total_seconds() if self._tt.state == "playing" and self._tt_utc else 0.0
         return self._tt.position + max(0.0, troi)
+
+    # ── bài đang tạm dừng ─────────────────────────────────────────────────────
+
+    @property
+    def _treo_im(self) -> BaiTreo | None:
+        """Bài đang tạm dừng cần khai thay cho «idle»: chỉ khi loa đang im (tin báo đang đọc thì khai đúng tin)."""
+        return self._treo if self._tt.state == "idle" else None
+
+    @callback
+    def _ghi_treo(self) -> bool:
+        """Nhạc đang tạm dừng sắp (hoặc vừa) mất khỏi loa mà không do người dùng: chốt bài và vị trí. True = đang có bài được giữ.
+        ``giu_nhac`` đang tạm giữ nhạc thì chính nó sẽ phát lại, không chốt ở đây."""
+        if self._treo is not None:
+            return True
+        if self._tt.state != "paused" or self._la_tin or not self._uri or self._dang_giu_nhac():
+            return False
+        self._treo = BaiTreo(self._uri, self.vi_tri_nghe or 0.0, self._tt.duration, self._bai, dt_util.utcnow(), self._nguon_giu_loa)
+        return True
+
+    @callback
+    def bo_bai_treo(self, nguon: NguonNgoai) -> None:
+        """Điện thoại bấm Dừng bài của nó: không còn gì để phát tiếp."""
+        if self._treo is not None and self._treo.nguon is nguon:
+            self._treo = None
+            self.async_write_ha_state()
+
+    async def _luong_moi(self, uri: str, *, ep: bool = False) -> str | None:
+        """Địa chỉ dùng được để mở lại ``uri``. Luồng TriTue YouTube chỉ sống một giờ: sắp hết hạn (hoặc ``ep``: vừa mở hỏng) thì xin luồng mới.
+        Trả None khi ``ep`` mà không có gì để xin."""
+        tk = doc_token_luong(uri)
+        if (tk is None or tk[1] not in NGUON_XIN_LAI or not self.hass.services.has_service(YOUTUBE_DOMAIN, YOUTUBE_GET_STREAM)
+                or (not ep and tk[0] - time.time() > HAN_CON_LAI_S)):
+            return None if ep else uri
+        try:
+            kq = await self.hass.services.async_call(YOUTUBE_DOMAIN, YOUTUBE_GET_STREAM, {
+                **({"entry_id": self._yt[0]} if self._yt else {}), "source": tk[1], "target": tk[2]}, blocking=True, return_response=True)
+        except (HomeAssistantError, vol.Invalid) as exc:
+            _LOGGER.warning("%s: không xin được luồng mới cho bài đang tạm dừng (%s)", self.entity_id, exc)
+            return None if ep else uri
+        return str((kq or {}).get("stream_url") or "") or (None if ep else uri)
+
+    async def _phat_lai_treo(self) -> None:
+        """Bấm Phát khi loa không còn mang bài đang tạm dừng: mở lại đúng bài, đúng giây. Hỏng thì vẫn là «tạm dừng» để bấm lại được."""
+        treo = self._treo
+        if treo is None or self._dang_mo_lai:
+            return
+        if (n := treo.nguon) is not None:
+            await n.tua(treo.vi_tri)                        # loa không mang bài của nó nên chỉ đặt chỗ bắt đầu
+            await n.phat()
+            return
+        extra = {"title": treo.bai.tieu_de, "thumb": treo.bai.anh, "metadata": {"artist": treo.bai.ca_si}}
+        self._dang_mo_lai = True
+        luot = self._luot_phat + 1                          # số của lệnh phát ngay dưới đây
+        try:
+            try:
+                await self._phat("music", await self._luong_moi(treo.uri), extra=extra, bat_dau=treo.vi_tri, mo_lai=True)
+            except HomeAssistantError as exc:
+                if self._treo is not treo or luot != self._luot_phat or (moi := await self._luong_moi(treo.uri, ep=True)) is None:
+                    raise
+                _LOGGER.info("%s: mở lại bài đang tạm dừng hỏng (%s), thử bằng luồng mới", self.entity_id, exc)
+                await self._phat("music", moi, extra=extra, bat_dau=treo.vi_tri, mo_lai=True)
+        except HomeAssistantError:
+            if self._treo is treo:
+                self._ghi_idle()                            # loa im + còn ``_treo`` = khai «paused»
+            raise
+        finally:
+            self._dang_mo_lai = False
 
     async def async_phat_tu_dien_thoai(self, url: str, extra: dict[str, Any], bat_dau: float) -> None:
         await self._phat("music", url, extra=extra, bat_dau=bat_dau)
@@ -487,6 +599,8 @@ class R1Player(R1Entity, MediaPlayerEntity):
 
     @property
     def state(self) -> MediaPlayerState:
+        if self._treo_im is not None:
+            return MediaPlayerState.PAUSED
         # Đang GIỮ nhạc (tin báo / phiên đàm thoại) và renderer về idle: idle này là của tin, nhạc sẽ phát lại. Báo ``paused`` chứ KHÔNG báo ``idle``:
         # bộ phát nhạc nào không đọc ``idle_reason`` (Music Assistant, nhóm loa, danh sách phát tự viết…) thấy playing→idle là «hết bài» rồi nhảy bài
         # kế hoặc kết thúc (lỗi chủ máy/người dùng báo 10/11/2026: «phát TTS xong nhạc không phát tiếp mà next bài/end bài»). ``idle_reason`` vẫn
@@ -497,30 +611,44 @@ class R1Player(R1Entity, MediaPlayerEntity):
 
     @property
     def media_title(self) -> str | None:
+        if (treo := self._treo_im) is not None:
+            return treo.bai.ten
         return self._bai.ten if self._tt.state != "idle" and self._uri else None
 
     @property
     def media_artist(self) -> str | None:
+        if (treo := self._treo_im) is not None:
+            return treo.bai.ca_si
         return self._bai.ca_si if self._tt.state != "idle" else None
 
     @property
     def media_image_url(self) -> str | None:
+        if (treo := self._treo_im) is not None:
+            return treo.bai.anh
         return self._bai.anh if self._tt.state != "idle" else None
 
     @property
     def media_content_id(self) -> str | None:
+        if (treo := self._treo_im) is not None:
+            return treo.uri
         return (self._uri or self._tt.uri) if self._tt.state != "idle" else None
 
     @property
     def media_position(self) -> float | None:
+        if (treo := self._treo_im) is not None:
+            return round(treo.vi_tri, 1)
         return None if self._tt.position is None else round(self._tt.position, 1)
 
     @property
     def media_position_updated_at(self):
+        if (treo := self._treo_im) is not None:
+            return treo.luc
         return self._tt_utc if self._tt.position is not None else None
 
     @property
     def media_duration(self) -> int | None:
+        if (treo := self._treo_im) is not None:
+            return int(treo.dai) if treo.dai else None
         return None if not self._tt.duration else int(self._tt.duration)
 
     @property
@@ -528,6 +656,8 @@ class R1Player(R1Entity, MediaPlayerEntity):
         """``idle_reason``: vì sao loa đang idle (``finished`` hết bài / ``stopped`` người dùng dừng / ``interrupted`` bị bài mới
         thay / ``error`` lỗi phát / ``dang_giu`` idle của tin báo trong lúc loa giữ nhạc, nhạc sẽ phát lại). Chỉ có khi idle; tích hợp phát nhạc (YouTube) đọc nó thay vì đoán bằng thời lượng bài."""
         a: dict[str, Any] = {}
+        if (treo := self._treo_im) is not None:
+            return {"nguon_ngoai": treo.nguon.nguon} if treo.nguon is not None else None
         if self._duong and self._tt.state != "idle":
             a["duong_phat"] = self._duong                       # dlna | airplay: đường đang thực sự ra tiếng
         if self._tt.state != "idle" and (n := self._nguon_giu_loa) is not None:
@@ -557,6 +687,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
             n.sap_doi()
         _LOGGER.info("%s: app khác vừa phát thẳng vào loa, nhường loa", self.entity_id)
         self._uri, self._url_loa, self._loa_da_nhan, self._bai = None, None, False, ThongTinBai()
+        self._treo, self._la_tin = None, False
 
     @callback
     def _xet_app_khac(self, tt: TrangThaiDmr) -> None:
@@ -579,6 +710,15 @@ class R1Player(R1Entity, MediaPlayerEntity):
     def _ap_dung(self, tt: TrangThaiDmr) -> None:
         self._xet_app_khac(tt)
         cu = self._tt
+        if self._treo is not None and tt.state in ("playing", "buffering") and not self._la_tin and not self._dang_mo_lai:
+            # Loa tự có tiếng khi ta không ra lệnh nào: app khác phát bài của nó, hoặc bấm phát tiếp ngay trên bài cũ.
+            if tt.uri and not cung_dia_chi(tt.uri, self._treo.uri):
+                self._mat_loa()
+            self._treo = None
+        if tt.state == "idle" and cu.state == "paused" and self._ly_do is None:
+            self._ghi_treo()                                  # loa khởi động lại / tự nhả bài trong lúc tạm dừng
+        elif tt.state == "paused" and cu.state != "paused":
+            self._dung_luc = time.monotonic()
         if tt.state == "idle":
             if self._dang_giu_nhac() and self._ly_do != "stopped":
                 # NV287: đang GIỮ nhạc (tin báo / phiên đàm thoại) mà renderer về idle: idle này là của tin báo, không phải của bài.
@@ -639,6 +779,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
             self._loi_doc += 1
             if self._tt.state != "idle" and self._loi_doc >= LOI_DOC_TOI_DA:
                 _LOGGER.warning("%s: %s (hỏng %d lần liên tiếp)", self.entity_id, exc, self._loi_doc)
+                self._ghi_treo()
                 self._ly_do = "error"
                 self._ap_dung(TrangThaiDmr(state="idle", loi=True))
             elif self._tt.state != "idle":
@@ -712,14 +853,37 @@ class R1Player(R1Entity, MediaPlayerEntity):
             raise HomeAssistantError(f"AirPlay: {exc}") from exc
 
     async def async_media_pause(self) -> None:
+        if self._treo is not None:                          # nhạc đã tạm dừng sẵn: nhiều nhất chỉ có tin báo để cắt
+            if self._la_tin and self._tt.state != "idle":
+                if self._la_airplay:
+                    await self._dung_airplay()
+                    self._ghi_idle()
+                else:
+                    await self._lenh(self._dmr.async_dung, {"idle"})
+            return
         if self._la_airplay:
             await self._ap_lenh("tam_dung")
             return
         await self._lenh(self._dmr.async_tam_dung, {"paused", "idle"})
 
     async def async_media_play(self) -> None:
+        if self._treo is not None:
+            await self._phat_lai_treo()
+            return
         if self._la_airplay:
             await self._ap_lenh("tiep")
+            return
+        if self._ghi_treo():                                # nhạc DLNA đang tạm dừng: phát tiếp tại chỗ, loa không làm được thì mở lại từ chỗ cũ
+            tk = doc_token_luong(self._url_loa or self._treo.uri)
+            if time.monotonic() - self._dung_luc <= DUNG_LAU_S and (tk is None or tk[0] > time.time()):
+                try:
+                    await self._lenh(self._dmr.async_tiep, {"playing", "buffering"})
+                except HomeAssistantError as exc:
+                    _LOGGER.info("%s: phát tiếp tại chỗ hỏng (%s), mở lại bài", self.entity_id, exc)
+                if self._tt.state in ("playing", "buffering"):
+                    self._treo = None
+                    return
+            await self._phat_lai_treo()
             return
         await self._lenh(self._dmr.async_tiep, {"playing", "buffering"})
 
@@ -729,6 +893,12 @@ class R1Player(R1Entity, MediaPlayerEntity):
 
         Loa đang phát phiên TriTue YouTube: dừng cả PHIÊN (``stop_session``, như Bài kế/Bài trước) — chỉ dừng renderer thì bộ điều khiển
         YouTube coi là bị ngắt và phát tiếp/bài kế (chủ máy 25/12/2026). Phiên đó gửi Stop ngược về loa → nhánh dưới dừng renderer."""
+        self._luot_phat += 1                                # lệnh phát đang mở dở (đang chờ thử lại) thì thôi
+        if (treo_im := self._treo_im is not None):          # loa đang im, chỉ còn bài tạm dừng được nhớ: quên nó là xong
+            self._ly_do = "stopped"
+        self._treo = None
+        if treo_im:
+            self._ghi_idle()
         if not _DANG_DUNG_PHIEN.get() and self.hass.services.has_service(YOUTUBE_DOMAIN, YOUTUBE_STOP) and not _tu_youtube():
             yt = phien_youtube(self.hass, self.entity_id)
             if yt is not None:
@@ -745,6 +915,9 @@ class R1Player(R1Entity, MediaPlayerEntity):
             await self._dung_airplay()
             self._ghi_idle()
             return
+        if treo_im or (self._tt.state == "idle" and self._duong is None and not (self.coordinator.data and self.coordinator.data.dlna_open)):
+            self.async_write_ha_state()                     # loa im và DLNA đang tắt: không có renderer nào để gửi Stop
+            return
         for lan in range(STOP_GUI_LAI + 1):
             await self._lenh(self._dmr.async_dung, {"idle"}, toi_da=STOP_CHO_XAC_NHAN)
             if self._tt.state == "idle":
@@ -753,6 +926,11 @@ class R1Player(R1Entity, MediaPlayerEntity):
                             self.entity_id, self._tt.state, lan + 1, STOP_GUI_LAI + 1)
 
     async def async_media_seek(self, position: float) -> None:
+        if self._treo is not None and not self._dang_mo_lai:
+            self._treo.vi_tri = min(max(0.0, float(position)), max(0.0, self._treo.dai - 1.0) if self._treo.dai else float("inf"))
+            self._treo.luc = dt_util.utcnow()
+            self.async_write_ha_state()
+            return
         if self._la_airplay:
             if self._ap_url is None:
                 raise HomeAssistantError("AirPlay: không biết nguồn đang phát để tua")
@@ -771,12 +949,15 @@ class R1Player(R1Entity, MediaPlayerEntity):
         """Nhạc: phát thẳng qua renderer. Báo tin (TTS / announce): tạm dừng nhạc trước, phát tin, rồi NỀN theo dõi tin phát
         xong và khôi phục nhạc — lệnh này trả về ngay sau khi đã gửi tin đi, không chờ hết tin (``tts.speak`` khỏi bị treo).
         ``tts_song_song_airplay`` bật và nhạc đang ở AirPlay thì tin được TRỘN vào chính luồng nhạc (``_chen_tin``): nhạc không dừng. Nhạc ở
-        DLNA thì loa tự tải nhạc nên không trộn được: đi đường tạm dừng / phát lại như khi tắt tuỳ chọn."""
+        DLNA thì loa tự tải nhạc nên không trộn được: đi đường tạm dừng / phát lại như khi tắt tuỳ chọn.
+        Nhạc đang TẠM DỪNG: AirPlay đọc tin ngay trong phiên đang dừng (bật hay tắt tuỳ chọn đều vậy); đường khác thì tin thay bài và bài được nhớ
+        lại (``_treo``). Cả hai cách đọc xong loa vẫn tạm dừng, không tự phát."""
         if not is_announcement(media_id, kwargs):
             await self._phat(media_type, media_id, **kwargs)
             return
         talk = self.coordinator.talk
-        if tts_song_song_airplay(self.coordinator.config_entry) and await self._chen_tin(media_id):
+        dang_dung = not self._la_tin and self._ap is not None and self._ap.trang_thai == "tam_dung"
+        if (dang_dung or tts_song_song_airplay(self.coordinator.config_entry)) and await self._chen_tin(media_id, kwargs, dang_dung):
             return
         giu = await talk.music.hold()
         muc_cu = await self._dat_am_luong_tin(kwargs)
@@ -786,6 +967,8 @@ class R1Player(R1Entity, MediaPlayerEntity):
         except BaseException:
             self._nhanh = False
             await self._tra_am_luong_tin(muc_cu)
+            if self._treo is not None and self._la_tin and self._tt.state != "idle":
+                self._ghi_idle()                            # tin không phát được nhưng đã thay bài đang tạm dừng: vẫn khai «paused»
             await giu.release()
             raise
         self.coordinator.config_entry.async_create_background_task(
@@ -852,10 +1035,11 @@ class R1Player(R1Entity, MediaPlayerEntity):
     # Trước đây tin đi đường NGƯỢC với nhạc (nhạc DLNA ⇒ tin AirPlay và ngược lại, NV287/NV303). Loa thật không làm được: ứng dụng phát của loa chỉ
     # cho một nguồn, tin vừa phát là nhạc bị dừng hẳn và không phát lại (người dùng báo 25/12/2026; xem ``airplay.TinChen``).
 
-    async def _chen_tin(self, media_id: str) -> bool:
-        """Trộn tin vào nhạc AirPlay đang phát. False = không trộn được (nhạc không ở AirPlay, tin không giải mã được): bên gọi đi đường thường."""
+    async def _chen_tin(self, media_id: str, kwargs: dict[str, Any], dang_dung: bool) -> bool:
+        """Trộn tin vào nhạc AirPlay đang phát, hoặc đọc tin trong phiên đang tạm dừng (``dang_dung``: khi đó áp âm lượng tin báo vì không có nhạc nào
+        bị ảnh hưởng). False = không trộn được (nhạc không ở AirPlay, tin không giải mã được): bên gọi đi đường thường."""
         def ap_dang_phat() -> PhienAirPlay | None:
-            return self._ap if self._ap is not None and self._ap.trang_thai == "phat" else None
+            return self._ap if self._ap is not None and not self._la_tin and self._ap.trang_thai == ("tam_dung" if dang_dung else "phat") else None
 
         if ap_dang_phat() is None:
             return False
@@ -878,11 +1062,12 @@ class R1Player(R1Entity, MediaPlayerEntity):
             tin.huy()
             _LOGGER.warning("%s: không trộn được tin vào nhạc (%s), về đường tin thường", self.entity_id, tin.loi or "nhạc không còn phát")
             return False
+        muc_cu = await self._dat_am_luong_tin(kwargs) if dang_dung else None
         ap.chen(tin)
-        entry.async_create_background_task(self.hass, self._theo_doi_tin_chen(ap, tin), f"{self.entity_id} announce tron")
+        entry.async_create_background_task(self.hass, self._theo_doi_tin_chen(ap, tin, muc_cu), f"{self.entity_id} announce tron")
         return True
 
-    async def _theo_doi_tin_chen(self, ap: PhienAirPlay, tin: TinChen) -> None:
+    async def _theo_doi_tin_chen(self, ap: PhienAirPlay, tin: TinChen, muc_cu: int | None = None) -> None:
         """Chờ tin được NGHE hết rồi báo vệ tinh. Không giữ nhạc, không đụng trạng thái: nhạc chưa từng dừng."""
         try:
             async with asyncio.timeout(const.ANNOUNCE_MAX):
@@ -894,6 +1079,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
             ap.bo_chen()
         finally:
             self.coordinator.talk.announce_done()
+            await self._tra_am_luong_tin(muc_cu)
 
     #: Thứ tự thử các đường theo tuỳ chọn ``duong_phat``.
     _THU_TU = {"dlna": ("dlna",), "dlna_truoc": ("dlna", "airplay"), "airplay_truoc": ("airplay", "dlna"), "airplay": ("airplay",)}
@@ -917,6 +1103,7 @@ class R1Player(R1Entity, MediaPlayerEntity):
         url, media_id, bai = await self._giai_nguon(media_id, {"title": tieu_de})
         for p in nhom_loa:
             p._nho_bai = (media_id, bai)
+            p._treo, p._la_tin = None, False
         nhom = NguonChung(url, [p.entity_id for p in nhom_loa])
         nhom.bat_dau()
         kq = await asyncio.gather(*(p._phat_airplay(url, media_id, bai, nhom=nhom) for p in nhom_loa), return_exceptions=True)
@@ -958,12 +1145,20 @@ class R1Player(R1Entity, MediaPlayerEntity):
     async def _phat(self, media_type: MediaType | str, media_id: str, **kwargs: Any) -> None:
         """Giải địa chỉ rồi thử lần lượt các đường theo ``duong_phat``. Đường hỏng được DỪNG trước khi thử đường kế (loa không phát hai nơi)."""
         la_tin = is_announcement(media_id, kwargs)
-        bat_dau = float(kwargs.get("bat_dau") or 0.0)       # chỉ nguồn từ điện thoại dùng: tiếp tục từ chỗ đã dừng
+        bat_dau = float(kwargs.get("bat_dau") or 0.0)       # nguồn từ điện thoại / mở lại bài đang tạm dừng: tiếp tục từ chỗ đã dừng
+        mo_lai = bool(kwargs.get("mo_lai"))                 # mở lại ``_treo``: phát được rồi mới quên nó
         self._luot_phat += 1
         luot = self._luot_phat
         for n in self._nguon_ngoai:
             n.sap_doi()
         url, media_id, bai = await self._giai_nguon(media_id, kwargs.get("extra"))
+        if mo_lai and self._treo is None:                   # người dùng bấm Dừng / chọn bài khác trong lúc chờ giải địa chỉ
+            raise HomeAssistantError("Đã có lệnh khác, không mở lại bài đang tạm dừng")
+        if la_tin:
+            self._ghi_treo()                                # tin sắp thay bài đang tạm dừng: nhớ bài và chỗ dừng
+        elif not mo_lai:
+            self._treo = None
+        self._la_tin = la_tin
         if not la_tin:
             if bai == ThongTinBai() and self._nho_bai is not None and self._nho_bai[0] == media_id:
                 bai = self._nho_bai[1]                      # ``giu_nhac`` đặt lại nhạc sau tin báo: không kèm ``extra``
@@ -974,10 +1169,14 @@ class R1Player(R1Entity, MediaPlayerEntity):
             try:
                 if duong == "dlna":
                     await self._phat_dlna(url, media_id, bai)
-                    if bat_dau >= 1.0:
+                    if bat_dau >= 1.0 and mo_lai:
+                        await self._tua_dlna_chac(bat_dau)
+                    elif bat_dau >= 1.0:
                         await self._lenh(lambda: self._dmr.async_tua(bat_dau), {"playing", "buffering"})
                 else:
                     await self._phat_airplay(url, media_id, bai, bat_dau=bat_dau)
+                if mo_lai and luot == self._luot_phat:
+                    self._treo = None
                 return
             except HomeAssistantError as exc:
                 if len(thu_tu) == 1 or luot != self._luot_phat:
@@ -987,6 +1186,21 @@ class R1Player(R1Entity, MediaPlayerEntity):
                                 "" if duong == thu_tu[-1] else " — thử đường còn lại")
                 await self._don_duong(duong)
         raise HomeAssistantError("Cả hai đường phát đều hỏng — " + "; ".join(loi))
+
+    async def _tua_dlna_chac(self, giay: float) -> None:
+        """Tua rồi ĐỌC LẠI vị trí: renderer vừa mở bài thường bỏ qua lệnh tua gửi quá sớm (cùng lý do với ``giu_nhac._tua_va_kiem``). Tua không được
+        thì bài phát từ đầu và ghi cảnh báo, không coi là hỏng đường phát."""
+        luot = self._luot_phat
+        await self._cho_trang_thai({"playing"}, CHO_DOC_LAI_S * 5)
+        for _ in range(SO_LAN_TUA):
+            try:
+                await self._lenh(lambda: self._dmr.async_tua(giay), {"playing", "buffering"})
+            except HomeAssistantError as exc:
+                _LOGGER.debug("%s: tua về %.0f s lỗi: %s", self.entity_id, giay, exc)
+            await asyncio.sleep(CHO_DOC_LAI_S)
+            if luot != self._luot_phat or ((tt := await self._doc()) is not None and tt.position is not None and tt.position >= giay - DUNG_SAI_TUA_S):
+                return
+        _LOGGER.warning("%s: renderer không tua được về %.0f s, bài phát từ đầu", self.entity_id, giay)
 
     async def _phat_dlna(self, url: str, media_id: str, bai: ThongTinBai) -> None:
         await self._dung_airplay()                          # bài mới thay phiên AirPlay cũ (nếu có)
@@ -1028,13 +1242,17 @@ class R1Player(R1Entity, MediaPlayerEntity):
         self._ly_do, self._uri, self._bai = "interrupted", media_id, bai
         self._ap_nhom, self._ap_dai = nhom, None
         loi: LoiAirPlay | None = None
-        for lan in range(6 if vua_bat else 1):              # loa vừa bật AirPlay: cổng RAOP lên chậm, thử lại tới ~2,5 giây
+        luot = self._luot_phat
+        # Loa vừa bật AirPlay: cổng RAOP lên chậm, thử lại tới ~2,5 giây. Loa đóng kết nối lúc bắt tay (vừa đóng phiên cũ xong): cũng thử lại.
+        for lan in range(6 if vua_bat else 1 + THU_LAI_BAT_TAY):
             if lan:
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(CHO_BAT_TAY_LAI_S)
+                if luot != self._luot_phat:
+                    raise HomeAssistantError(f"{loi} (đã có lệnh khác, không thử lại)")
             loi = await self._mo_airplay(url, bat_dau, nhom)
             if loi is None:
                 return
-            if not isinstance(loi, LoiKhongNoi):
+            if not (isinstance(loi, LoiDutRtsp) or (vua_bat and isinstance(loi, LoiKhongNoi))):
                 break
         self._ly_do = "error"
         if nhom is not None:
@@ -1148,6 +1366,12 @@ class R1Player(R1Entity, MediaPlayerEntity):
             self._duong = "dlna"
             self._ap_dung(tt)
             self._bat_dau_cham()
+            return loi
+        if loi is not None and self._ghi_treo():            # đang tạm dừng mà phiên chết (loa khởi động lại...): bài vẫn tạm dừng
+            self._ap = self._ap_tac = None
+            _LOGGER.warning("%s: mất phiên AirPlay lúc đang tạm dừng (%s) — giữ bài ở %.0f s, bấm Phát là nghe tiếp",
+                            self.entity_id, loi, self._treo.vi_tri)
+            self._ghi_idle()
             return loi
         self._ap = self._ap_tac = None                      # đã phát rồi mới hết/hỏng: tự kết thúc
         if loi is not None:

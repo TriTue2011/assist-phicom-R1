@@ -199,3 +199,69 @@ async def test_tam_dung_nhac_giua_tin_thi_tin_im_va_nhac_tiep_duoc(hass, r1, dmr
     await cho(hass, lambda: len(raop.audio) > n + 60)
     assert set(mau(raop)[n + 5:]) == {NHAC}
     await dung(hass)
+
+
+# ── Tin tới lúc nhạc đang tạm dừng ───────────────────────────────────────────
+
+async def dang_tam_dung(loa_gia, so_nhac=600):
+    ap = phien(loa_gia, nguon_pcm(pcm_hang(NHAC, so_nhac)))
+    tac = asyncio.create_task(ap.chay())
+    await asyncio.wait_for(ap.da_bat_dau.wait(), 3)
+    await asyncio.sleep(0.3)
+    await ap.tam_dung()
+    await asyncio.sleep(0.05)
+    return ap, tac
+
+
+async def test_doc_tin_luc_tam_dung_nhac_dung_yen_roi_tiep_du_bai(loa):
+    ap, tac = await dang_tam_dung(loa)
+    vt, n = ap.vi_tri, len(loa.audio)
+    for _ in range(2):
+        tin = A.TinChen(nguon_pcm(pcm_hang(TIN, 160)))              # ~1,3 giây: qua một chu kỳ gói đồng bộ
+        await tin.san.wait()
+        dong_bo = len(loa.ctrl)
+        ap.chen(tin)
+        await tin.xong.wait()
+        assert ap.trang_thai == "tam_dung" and ap.vi_tri == vt
+        while ap._noi is not None:
+            await asyncio.sleep(0.02)
+        assert len([1 for _, d, _ in loa.ctrl[dong_bo:] if d[0] in (0x80, 0x90)]) >= 2
+    await asyncio.sleep(0.05)
+    doc = mau(loa)[n:]
+    assert doc.count(TIN) == 320 and set(doc) == {TIN, 0}           # chỉ có tin, không lọt mẩu nhạc nào
+    assert doc[-1] == 0 and loa.phuong_thuc().count("FLUSH") == 3
+    n = len(loa.audio)
+    await asyncio.sleep(0.2)
+    assert len(loa.audio) == n                                      # đọc xong là im hẳn
+    await ap.tiep()
+    assert await asyncio.wait_for(tac, 12) == "finished"
+    m = mau(loa)
+    assert set(m[n:]) == {NHAC} and m.count(NHAC) >= 600 and seq_lien_tuc(loa)      # đủ cả bài
+
+
+async def test_bam_phat_giua_luc_doc_tin_thi_tin_tron_tiep_vao_nhac(loa):
+    ap, tac = await dang_tam_dung(loa)
+    tin = A.TinChen(nguon_pcm(pcm_hang(TIN, 120)))
+    await tin.san.wait()
+    n = len(loa.audio)
+    ap.chen(tin)
+    await asyncio.sleep(0.3)
+    await ap.tiep()
+    assert await asyncio.wait_for(tac, 12) == "finished"
+    m = mau(loa)[n:]
+    assert m.count(TIN) + m.count(NHAC + TIN) == 120 and m.count(TIN) > 0 and m.count(NHAC + TIN) > 0
+    assert seq_lien_tuc(loa) and not tin.bi_huy
+
+
+async def test_dung_han_giua_luc_doc_tin_thi_im_ngay(loa):
+    ap, tac = await dang_tam_dung(loa)
+    tin = A.TinChen(nguon_pcm(pcm_hang(TIN, 2000)))
+    await tin.san.wait()
+    ap.chen(tin)
+    await asyncio.sleep(0.2)
+    tac.cancel()
+    await asyncio.wait({tac})
+    await asyncio.sleep(0.05)
+    n = len(loa.audio)
+    await asyncio.sleep(0.2)
+    assert len(loa.audio) == n and tin.bi_huy and not ap._tac_noi and loa.phuong_thuc()[-1] == "TEARDOWN"

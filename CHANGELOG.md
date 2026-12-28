@@ -2,6 +2,11 @@
 
 ## Chưa phát hành
 
+- **Sửa: nhạc đang tạm dừng mà có tin báo (TTS) thì mất tiếng tin rồi tự sang bài kế** (AirPlay và DLNA). Nay đọc xong tin loa vẫn tạm dừng, đúng bài, đúng vị trí; chỉ nút Phát mới chạy tiếp.
+  - AirPlay: tin đọc ngay trong phiên đang tạm dừng, không đóng rồi mở phiên khác (loa hay từ chối phiên mới mở ngay sau phiên cũ).
+  - DLNA: tin phải thay bài trên renderer, nên loa nhớ bài và vị trí rồi mở lại khi bấm Phát.
+- **Tạm dừng lâu / qua đêm**: loa tự khởi động lại hoặc mất kết nối lúc đang tạm dừng thì vẫn là tạm dừng, không tự phát nhạc. Bấm Phát là nghe tiếp từ chỗ cũ; luồng TriTue YouTube hết hạn (1 giờ) được xin lại. Khởi động lại Home Assistant thì mất chỗ dừng.
+- AirPlay: loa đóng kết nối lúc bắt tay thì thử lại tối đa 3 lần thay vì báo hỏng ngay.
 - **Cast từ app YouTube và YouTube Music (`cast_youtube/`, tuỳ chọn `cast_youtube`, mặc định TẮT)**: bấm nút Cast trong app là nhạc ra loa, có hàng đợi, bài kế / bài trước, tua, âm lượng và tự động phát. Chạy ngay trong Home Assistant, không cần container nào khác. Nhạc lấy qua TriTue YouTube Player 0.28.14 trở lên. Tên bài, ca sĩ và ảnh bìa lấy từ add-on 0.9.10 trở lên; add-on cũ hơn không trả thì loa tự hỏi YouTube (oEmbed).
 - Nhạc cast đi qua Home Assistant: giữa Cast và Home Assistant, nguồn bấm sau cùng thắng; tin báo đọc xong thì nhạc cast phát tiếp.
 - README: hướng dẫn «Cast từ điện thoại ra loa». Công cụ `tools/thu_cast_youtube.py` kiểm giao thức Cast với máy chủ YouTube thật.

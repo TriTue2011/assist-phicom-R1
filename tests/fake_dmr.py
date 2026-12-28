@@ -135,6 +135,8 @@ class FakeDMR:
         self.tu_choi: set[str] = set()
         #: True: nhận ``Play`` nhưng KHÔNG đổi trạng thái (loa chậm nạp luồng: idle mà không báo lỗi)
         self.play_cham = False
+        #: giây đang phát mà loa khai (None = luôn 5 giây); có giá trị thì bài mới về 0 và Seek đổi được nó
+        self.vi_tri: float | None = None
         self.uri = ""
         #: giá trị đầu ``Connection`` của mọi yêu cầu HTTP nhận được (kiểm HA không để kết nối rảnh ở renderer)
         self.connection: list[str] = []
@@ -184,7 +186,12 @@ class FakeDMR:
                     '<UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>501</errorCode>'
                     "<errorDescription>Action Failed</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>"))
             if action == "SetAVTransportURI":
-                self.uri = args.get("CurrentURI", "")
+                self.uri = unescape(args.get("CurrentURI", ""))
+                if self.vi_tri is not None:
+                    self.vi_tri = 0.0
+            elif action == "Seek" and self.vi_tri is not None:
+                h, m, s = args["Target"].split(":")
+                self.vi_tri = int(h) * 3600 + int(m) * 60 + float(s)
             elif action == "Play":
                 if not self.play_cham:
                     self.transport_state = "PLAYING"
@@ -197,7 +204,7 @@ class FakeDMR:
                 salida.update(CurrentTransportState=self.transport_state, CurrentTransportStatus=self.transport_status)
             elif action == "GetPositionInfo":
                 if self.transport_state in ("PLAYING", "PAUSED_PLAYBACK"):
-                    salida.update(TrackDuration="00:03:00", RelTime="00:00:05", TrackURI=self.uri)
+                    salida.update(TrackDuration="00:03:00", RelTime=f"00:{int(5 if self.vi_tri is None else self.vi_tri) // 60:02d}:{int(5 if self.vi_tri is None else self.vi_tri) % 60:02d}", TrackURI=self.uri)
             outs = "".join(f"<{k}>{escape(v)}</{k}>" for k, v in salida.items())
             xml = ('<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/'
                    'envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'

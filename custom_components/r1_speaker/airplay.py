@@ -64,6 +64,10 @@ class LoiAirPlay(Exception):
     """Không nối/không phát được qua AirPlay (loa từ chối, mất kết nối, bộ giải mã hỏng)."""
 
 
+class LoiDutRtsp(LoiAirPlay):
+    """Loa đóng / reset kết nối RTSP (hay gặp khi mở phiên mới ngay sau khi đóng phiên cũ): mở lại sau giây lát thì được."""
+
+
 class LoiKhongNoi(LoiAirPlay):
     """Chưa mở được kết nối TCP tới cổng RAOP của loa (loa vừa bật AirPlay có thể cần vài trăm mili giây): đáng thử lại."""
 
@@ -257,7 +261,7 @@ class _Rtsp:
             await asyncio.wait_for(self._w.drain(), CHO_RTSP_S)
             dong_dau = await asyncio.wait_for(self._r.readline(), CHO_RTSP_S)
             if not dong_dau:
-                raise LoiAirPlay("loa đóng kết nối RTSP")
+                raise LoiDutRtsp("loa đóng kết nối RTSP")
             try:
                 ma = int(dong_dau.split()[1])
             except (IndexError, ValueError) as exc:
@@ -370,6 +374,8 @@ class PhienAirPlay:
         self._tin: TinChen | None = None         # tin báo đang trộn vào nhạc
         self._tac_nguon: asyncio.Task | None = None   # đang gửi nguồn hiện tại
         self._ke: NguonSan | None = None         # nguồn sẽ thay nguồn hiện tại (tua)
+        self._noi: object | None = None          # lượt đọc tin đang chạy trong lúc nhạc tạm dừng (xem ``_noi_khi_dung``)
+        self._tac_noi: set[asyncio.Task] = set()
         self._danh_thuc = asyncio.Event()        # tạm dừng / có tin chen: đánh thức ``_cho_phat_not``
 
     # ── trạng thái ───────────────────────────────────────────────
@@ -454,7 +460,9 @@ class PhienAirPlay:
                 self.do_tre_khung = min(max(int(dau.get("audio-latency", "")), 0), DO_TRE_TOI_DA) or DO_TRE_MAC_DINH
             if self._am_luong is not None:
                 await self._gui_am_luong()
-        except (OSError, TimeoutError, asyncio.IncompleteReadError) as exc:
+        except (ConnectionError, asyncio.IncompleteReadError) as exc:
+            raise LoiDutRtsp(f"lỗi bắt tay AirPlay: {exc!r}") from exc
+        except (OSError, TimeoutError) as exc:
             raise LoiAirPlay(f"lỗi bắt tay AirPlay: {exc!r}") from exc
         self._nen = [asyncio.get_running_loop().create_task(self._vong_dong_bo(), name="r1 airplay sync"),
                      asyncio.get_running_loop().create_task(self._vong_giu_ket_noi(), name="r1 airplay keepalive")]
@@ -566,13 +574,13 @@ class PhienAirPlay:
                 break
         self._phat_mot(pcm)
 
-    def _phat_mot(self, pcm: bytes, *, tu_lai: bool = False) -> None:
+    def _phat_mot(self, pcm: bytes, *, tu_lai: bool = False, nho: bool = True) -> None:
         dau = self._dau
         if dau:
             self._gui_dong_bo(True)
         seq, ts = (self._seq0 + self._n) & 0xFFFF, (self._ts0 + self._n * KHUNG_MOI_GOI) & 0xFFFFFFFF
         he_so = self._he_so() if self._he_so else 1.0
-        tin = None if tu_lai else self._tin
+        tin = self._tin
         if tin is None:
             goi = goi_am_thanh(seq, ts, self._ssrc, pcm, dau, he_so)
         else:                                    # âm lượng media và mức hạ nhạc chỉ áp cho NHẠC, không áp cho tin
@@ -586,7 +594,8 @@ class PhienAirPlay:
         if len(self._dem) > DEM_GUI_LAI:
             self._dem.pop(next(iter(self._dem)))
         now = time.monotonic()
-        self._lich_su.append((now, pcm))
+        if nho:                                  # im lặng lót dưới tin lúc tạm dừng không phải nhạc: không phát lại nó
+            self._lich_su.append((now, pcm))
         gioi_han = self._do_tre_s() + DAN_DAU + 0.5
         while self._lich_su and now - self._lich_su[0][0] > gioi_han:
             self._lich_su.popleft()
@@ -624,7 +633,7 @@ class PhienAirPlay:
     async def _vong_dong_bo(self) -> None:
         while True:
             await asyncio.sleep(DONG_BO_S)
-            if self._chay_duoc.is_set() and self.da_bat_dau.is_set() and not self._dau:
+            if (self._chay_duoc.is_set() or self._noi is not None) and self.da_bat_dau.is_set() and not self._dau:
                 self._gui_dong_bo(False)
 
     async def _vong_giu_ket_noi(self) -> None:
@@ -655,10 +664,34 @@ class PhienAirPlay:
     # ── điều khiển ───────────────────────────────────────────────
 
     def chen(self, tin: TinChen) -> None:
-        """Trộn ``tin`` vào nhạc từ gói kế tiếp; tin đang nói (nếu có) bị thay."""
+        """Trộn ``tin`` vào nhạc từ gói kế tiếp; tin đang nói (nếu có) bị thay. Nhạc đang TẠM DỪNG thì chỉ tin ra tiếng, nhạc vẫn dừng."""
         self.bo_chen()
         self._tin = tin
         self._danh_thuc.set()
+        if self.trang_thai == "tam_dung" and self._noi is None:
+            self._noi = luot = object()
+            tac = asyncio.get_running_loop().create_task(self._noi_khi_dung(luot), name="r1 airplay noi khi dung")
+            self._tac_noi.add(tac)
+            tac.add_done_callback(self._tac_noi.discard)
+
+    async def _noi_khi_dung(self, luot: object) -> None:
+        """Đọc tin ngay trong phiên đang tạm dừng: gửi im lặng có trộn tin, theo đúng nhịp gói thường. Nguồn nhạc bị ``_chay_duoc`` giữ lại nên vị trí
+        và phần nhạc chưa kịp nghe không đổi. Không mở phiên khác cho tin: loa hay từ chối phiên mới ngay sau khi đóng phiên cũ, và phiên cũ
+        mất là mất chỗ đang dừng. Bấm Phát giữa chừng thì ``tiep`` nhận luôn nhịp gửi đang có và lượt này thôi."""
+        loop, im = asyncio.get_running_loop(), b"\x00" * BYTE_MOI_GOI
+        self._neo(loop.time())
+        lot = con = int(self.do_tre_nghe / GOI_S) + 1       # im lặng lót cuối: đủ để loa đọc hết phần tin còn trong bộ đệm
+        while self._tin is not None or con > 0:
+            await asyncio.sleep(max(0.0, self._neo_t + (self._n - self._neo_n) * GOI_S - DAN_DAU - loop.time()))
+            if self._noi is not luot:
+                return
+            con = lot if self._tin is not None else con - 1
+            self._phat_mot(im, nho=False)
+        self._noi = None
+        try:
+            await self._gui_flush()                         # trả loa về đúng tình trạng tạm dừng
+        except (LoiAirPlay, OSError, TimeoutError, asyncio.IncompleteReadError) as exc:
+            _LOGGER.debug("airplay: FLUSH sau tin lỗi: %r", exc)
 
     def bo_chen(self) -> None:
         tin, self._tin = self._tin, None
@@ -726,7 +759,11 @@ class PhienAirPlay:
     async def tiep(self) -> None:
         if self.trang_thai != "tam_dung":
             return
-        self._neo(asyncio.get_running_loop().time())
+        if self._noi is not None:                # đang đọc tin: giữ nguyên nhịp gửi, nhạc nối ngay sau gói cuối và phần tin còn lại trộn vào nhạc
+            self._noi = None
+            self._nghe_t0 = self._neo_t + (self._n - self._neo_n) * GOI_S + self._do_tre_s()
+        else:
+            self._neo(asyncio.get_running_loop().time())
         self._ev_tam_dung.clear()
         self._dat("phat")
         self._chay_duoc.set()
@@ -744,9 +781,11 @@ class PhienAirPlay:
 
     async def _dong(self) -> None:
         self.bo_chen()
-        for t in self._nen:
+        self._noi = None
+        nen = [*self._nen, *self._tac_noi]
+        for t in nen:
             t.cancel()
-        for t in self._nen:
+        for t in nen:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await t
         self._nen = []
